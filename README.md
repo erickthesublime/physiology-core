@@ -35,7 +35,7 @@ No loading magnitude is attributed to any individual muscle. An association reco
 
 ### Migration and personal data
 
-On first start, schema version 1 is upgraded to version 2 in a SQLite transaction. The app makes a separate SQLite backup named `physiology.sqlite3.pre-pass2-*.bak` next to the original database before upgrading. It retains original movement, note, execution and anatomy IDs. Existing movement links are migrated as unverified, with migration provenance. A failed migration rolls back; keep the backup. To return to Pass 1, stop the app and use the verified version-1 backup rather than opening a version-2 DB with the old code. New records made after migration won't be in the old backup. Never commit DB or backup files.
+Pass 2 introduced schema version 2; Pass 3 upgrades versions 1 and 2 to version 3 in a SQLite transaction. The app makes a separate SQLite backup named `physiology.sqlite3.pre-pass2-*.bak` (from version 1) or `physiology.sqlite3.pre-pass3-*.bak` (from version 2) next to the original database before upgrading. It retains original movement, note, execution and anatomy IDs. Existing movement links are migrated as unverified, with migration provenance. A failed migration rolls back; keep the backup. To return to Pass 1, stop the app and use the verified version-1 backup rather than opening a newer DB with the old code. New records made after migration won't be in the old backup. Never commit DB or backup files.
 
 ### Agent interface
 
@@ -79,6 +79,56 @@ Open http://127.0.0.1:8765/docs for full request schemas, or use the app. No net
 (cd frontend && npm run build)
 ```
 The API tests use temporary databases, not personal records. Optional real-browser smoke test: install Python playwright and its Chromium browser, start the app with a fresh temporary PHYSIOLOGY_DB, and run `PHYSIOLOGY_TEST_URL=http://127.0.0.1:8765 python tests/browser_smoke.py`. Do not run the smoke test against your real data, as it creates test records.
+
+## Pass 3 — training cycles, prescriptions, sources and demonstrations
+
+- **Workouts** remains the dated session workspace. Existing workout IDs, planned set IDs, movement IDs, actual executions, skip states, anatomical snapshots and association revisions are unchanged. Creating or editing a planned session resolves its ordered prescription automatically. Started sessions cannot be edited. **Fork / repeat** opens an editable copy, with a new session date, but creates no record until saved.
+- **Programs** shows independent immutable prescriptions and ordered training/rest cycles. A prescription is uniquely identified by its ordered sequence of movement IDs, authored resistance, unit and repetitions (not title, date, set IDs, technique information or actual performance). Numerically equal values such as 20 and 20.0 match; lb and kg remain distinct authored units. The first registered name is retained when content is reused. A changed sequence creates a new prescription or reuses an existing identical one. A changed fork records a derivation event, including a return to earlier content; unchanged drafts do not create a duplicate or a self-edge. The graph is a history of derivation events, not necessarily a tree.
+- Select a prescription to see its sets, derivations, and chronological sessions. Use **Fork draft** to prepare changes without scheduling a session, or **Schedule session** to repeat it. Program days refer to prescriptions (or rest); edit the cycle to adopt a newly forked prescription. Scheduling explicitly selects a date/time and program day; cycles repeat by choosing the next slot, not by an automatic calendar scheduler. Changing a cycle does not reschedule existing sessions. A scheduled session retains its original prescription, slot ID, day label and position. Editing a planned session may change its prescription without changing the program.
+- **Resources** registers a website, video, article, book or other source once and links it to multiple movements. Exact URLs (or exact title/citation for non-URL sources) reuse the first record. Resource notes document discovery; they do not automatically count as anatomical evidence.
+- **Movements → Knowledge** has research resources, demonstrations and technique notes. Select a resource, link it, and add a demonstration. Use kind **link** for YouTube or other webpage references; start/end are seconds. The link opens YouTube at the start timestamp (the end is retained as metadata, not enforced on external sites). Direct video URLs and local videos use browser media controls and temporal fragments; GIF/image references display on demand. Use **Make preferred** to choose a demonstration for the recording form. Only upload media you own or are authorized to store; the application does not fetch or download videos. Local files are limited to 50 MiB, MP4/WebM/GIF/PNG/JPEG/WebP, with basic format validation. Playback depends on browser codecs/server support. External media is loaded only when requested. No personal recordings or camera capture yet.
+- Technique notes are authored, timestamped and optionally source-linked. Association proposals can cite registered resource IDs as well as textual citations; their reviewed revision retains those links independently of movement research. Evidence still needs human review.
+- Personal local media is stored in a private directory next to the SQLite DB named `physiology.sqlite3.media/` (using the configured database filename). Back up that directory together with the database; neither belongs in Git. A version-2 database backup is made automatically before upgrading and the migration retains every existing session. Stop the application and restore the verified pre-Pass-3 backup if rolling back; newer data will not be in that backup.
+
+### Contextual investigations
+
+Choose **Prepare agent investigation** in a research resource, movement, prescription, program or anatomical structure. Copy the generated context to an agent that can reach the running local API. Context includes stable IDs, existing associations/revisions, sources, technique and demonstrations, and registry identities; it intentionally does not include your execution history. A workout scope uses the **prescription ID** rather than session ID. The anatomy scope includes associated/proposed movements, including retired links; an agent can investigate candidates using the registry and movement library. The resource scope may contain no movements yet. This prepares structured delegations; it does not launch an autonomous external agent or transmit personal information automatically.
+
+```sh
+python agent.py resources
+python agent.py prescriptions
+python agent.py programs
+python agent.py context resource RESOURCE_ID
+python agent.py context movement MOVEMENT_ID
+python agent.py context workout PRESCRIPTION_ID
+python agent.py context program PROGRAM_ID
+python agent.py context anatomy ANATOMY_ID
+python agent.py register-resource "Source title" --kind video --source-url "https://example.org/video"
+python agent.py link-resource MOVEMENT_ID RESOURCE_ID --note "Reason for inclusion"
+python agent.py demonstration MOVEMENT_ID RESOURCE_ID "Technique segment" --kind link --source-url "https://example.org/video" --start 20 --end 35
+python agent.py technique MOVEMENT_ID "Checked technique cue" --resource-id RESOURCE_ID --author "Research agent"
+python agent.py propose MOVEMENT_ID ANATOMY_ID --author "Research agent" --role "Checked role" --resource-id RESOURCE_ID --explanation "Evidence and limitations"
+```
+
+The examples use placeholders, not evidence. Cite actual checked material and leave anatomical proposals pending. Agents may author research notes/demonstration references directly; only explicitly authorized human review should accept/reject anatomical proposals.
+
+| API | Purpose |
+|---|---|
+| GET/POST /api/prescriptions | List and resolve content; POST name, sets, optional source_id |
+| GET /api/prescriptions/{id} | Prescription, sets, derivations, sessions |
+| POST /api/prescriptions/{id}/schedule | scheduled_at, optional program_day_id |
+| GET/POST /api/programs; GET/PUT /api/programs/{id} | Ordered days (label, prescription_id nullable for rest, existing day id on edits), revision guard |
+| GET/POST /api/resources; GET /api/resources/{id} | Register/read title, kind, URL or citation, notes |
+| GET /api/movements/{id}/research | Linked sources, demos and technique |
+| POST /api/movements/{id}/resources | resource_id, optional note |
+| POST /api/movements/{id}/demonstrations | resource_id, title, kind, URL or media_base64 + media_type + media_name, optional start_seconds/end_seconds |
+| PUT /api/movements/{id}/preferred-demonstration | demonstration_id or null |
+| POST /api/movements/{id}/technique | body, author, optional resource_id |
+| GET /api/media/{demonstration_id} | Read private local reference media |
+| GET /api/delegations/{scope}/{id} | Context for resource, movement, workout (prescription), program, anatomy |
+| POST /api/movements/{id}/associations | Existing proposal fields plus optional resource_ids |
+
+API schema remains available at /docs. No cloud service, mobile connectivity, camera, physiological metrics, added geometry, or nutrition is included.
 
 ## Asset acquisition on Arch Linux
 

@@ -74,7 +74,7 @@ export default function Viewer({selected,hidden,isolated,onSelect,reset}:Props){
    scene.add(model);bounds=new THREE.Box3().setFromObject(model);resize();frame.current();appearance()
    setStatus(graph.current.length?'':'No identified anatomical meshes found.')
   },undefined,e=>{if(!disposed)setStatus('Unable to load the GLB. Run anatomy/fetch.sh and restart. '+String(e))})
-  const animate=()=>{raf=requestAnimationFrame(animate);controls.update();renderer.render(scene,camera)};animate()
+  const animate=()=>{raf=requestAnimationFrame(animate);if(area.clientWidth&&area.clientHeight){controls.update();renderer.render(scene,camera)}};animate()
   return()=>{disposed=true;cancelAnimationFrame(raf);observer.disconnect();controls.dispose();renderer.domElement.removeEventListener('pointerdown',start);renderer.domElement.removeEventListener('pointerup',end);renderer.domElement.removeEventListener('pointercancel',cancel);if(model)release(model);graph.current=[];renderer.dispose();renderer.domElement.remove();frame.current=()=>{}}
  },[])
  return <div className="viewport" aria-label="Interactive anatomical geometry"><div className="canvas-host" ref={mount}/>{status&&<div className="viewer-status" role="status">{status}</div>}</div>

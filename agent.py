@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Read and contribute to the local physiology API, never the SQLite file."""
 import argparse
+import base64
+import mimetypes
+from pathlib import Path
 import json
 import sys
 from urllib.request import Request, urlopen
@@ -11,23 +14,43 @@ parser.add_argument("--url",default="http://127.0.0.1:8765",help="Local running 
 sub=parser.add_subparsers(dest="command",required=True)
 sub.add_parser("movements")
 sub.add_parser("anatomy")
+for command in ("resources","prescriptions","programs","workouts"):sub.add_parser(command)
+ctx=sub.add_parser("context");ctx.add_argument("scope",choices=["resource","movement","workout","program","anatomy"]);ctx.add_argument("id")
+rs=sub.add_parser("register-resource");rs.add_argument("title");rs.add_argument("--kind",choices=["web","video","book","article","other"],default="web");rs.add_argument("--source-url");rs.add_argument("--citation",default="");rs.add_argument("--notes",default="")
+lk=sub.add_parser("link-resource");lk.add_argument("movement_id");lk.add_argument("resource_id");lk.add_argument("--note",default="")
+dm=sub.add_parser("demonstration");dm.add_argument("movement_id");dm.add_argument("resource_id");dm.add_argument("title");dm.add_argument("--kind",choices=["link","video","image","gif"],default="link");group=dm.add_mutually_exclusive_group(required=True);group.add_argument("--source-url");group.add_argument("--file");dm.add_argument("--start",type=float);dm.add_argument("--end",type=float)
+tn=sub.add_parser("technique");tn.add_argument("movement_id");tn.add_argument("body");tn.add_argument("--resource-id");tn.add_argument("--author",required=True)
 d=sub.add_parser("inspect");d.add_argument("movement_id")
 m=sub.add_parser("register-movement");m.add_argument("name");m.add_argument("--description",default="")
 a=sub.add_parser("register-anatomy");a.add_argument("name");a.add_argument("--fma");a.add_argument("--kind",default="muscle");a.add_argument("--laterality",default="unspecified")
-p=sub.add_parser("propose");p.add_argument("movement_id");p.add_argument("anatomy_id");p.add_argument("--action",choices=["associate","remove"],default="associate");p.add_argument("--role",default="");p.add_argument("--phase",default="");p.add_argument("--explanation",default="");p.add_argument("--source",action="append",default=[]);p.add_argument("--author",required=True)
+p=sub.add_parser("propose");p.add_argument("movement_id");p.add_argument("anatomy_id");p.add_argument("--action",choices=["associate","remove"],default="associate");p.add_argument("--role",default="");p.add_argument("--phase",default="");p.add_argument("--explanation",default="");p.add_argument("--source",action="append",default=[]);p.add_argument("--resource-id",action="append",default=[]);p.add_argument("--author",required=True)
 r=sub.add_parser("review");r.add_argument("proposal_id");r.add_argument("decision",choices=["accept","reject"]);r.add_argument("--reviewer",required=True);r.add_argument("--note",default="")
 args=parser.parse_args()
 from urllib.parse import urlsplit,quote
 url=urlsplit(args.url)
 if url.scheme!="http" or url.hostname not in ("localhost","127.0.0.1") or url.username or url.password or url.path not in ("","/") or url.query or url.fragment:parser.error("Use the local http://127.0.0.1 or localhost application URL")
 command=args.command;body=None
-if command in ("movements","anatomy"): endpoint="/"+command
+if command in ("movements","anatomy","resources","prescriptions","programs","workouts"): endpoint="/"+command
+elif command=="context":endpoint="/delegations/"+args.scope+"/"+quote(args.id,safe="")
+elif command=="register-resource":
+    endpoint="/resources";body={"title":args.title,"kind":args.kind,"url":args.source_url,"citation":args.citation,"notes":args.notes}
+elif command=="link-resource":
+    endpoint="/movements/"+quote(args.movement_id,safe="")+"/resources";body={"resource_id":args.resource_id,"note":args.note}
+elif command=="demonstration":
+    endpoint="/movements/"+quote(args.movement_id,safe="")+"/demonstrations"
+    body={"resource_id":args.resource_id,"title":args.title,"kind":args.kind,"url":args.source_url,"start_seconds":args.start,"end_seconds":args.end}
+    if args.file:
+        f=Path(args.file)
+        if not f.is_file() or f.stat().st_size>50*1024*1024:parser.error("Provide an authorized local file under 50 MiB")
+        body.update(media_base64=base64.b64encode(f.read_bytes()).decode(),media_name=f.name,media_type=mimetypes.guess_type(f.name)[0])
+elif command=="technique":
+    endpoint="/movements/"+quote(args.movement_id,safe="")+"/technique";body={"body":args.body,"author":args.author,"resource_id":args.resource_id}
 elif command=="inspect":endpoint="/movements/"+quote(args.movement_id,safe="")
 elif command=="register-movement":endpoint="/movements";body={"name":args.name,"description":args.description,"anatomy_ids":[]}
 elif command=="register-anatomy":endpoint="/anatomy";body={"name":args.name,"id":args.fma,"kind":args.kind,"laterality":args.laterality}
 elif command=="propose":
     endpoint="/movements/"+quote(args.movement_id,safe="")+"/associations"
-    body={"anatomy_id":args.anatomy_id,"action":args.action,"role":args.role,"phase":args.phase,"explanation":args.explanation,"sources":args.source,"author":args.author,"author_kind":"agent"}
+    body={"anatomy_id":args.anatomy_id,"action":args.action,"role":args.role,"phase":args.phase,"explanation":args.explanation,"sources":args.source,"resource_ids":args.resource_id,"author":args.author,"author_kind":"agent"}
 else:
     endpoint="/associations/proposals/"+quote(args.proposal_id,safe="")+"/review";body={"decision":args.decision,"reviewer":args.reviewer,"note":args.note}
 try:

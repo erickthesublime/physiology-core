@@ -98,6 +98,9 @@ def association_list(c,mid):
         hist=rows(c,"SELECT * FROM association_revisions WHERE association_id=? ORDER BY rowid",(a["id"],))
         decided={r["proposal_id"] for r in hist if r["proposal_id"]}
         for r in hist:r["sources"]=json.loads(r["sources"]);r["pending"]=r["status"]=="proposed" and r["id"] not in decided
+        for r in hist:
+            r["resource_refs"]=rows(c,"SELECT r.id,r.title,r.url,r.citation FROM resources r JOIN revision_resources l ON l.resource_id=r.id WHERE l.revision_id=? ORDER BY r.title",(r["id"],))
+            r["resource_ids"]=[x["id"] for x in r["resource_refs"]]
         a["history"]=hist
         a["active"]=next((r for r in hist if r["id"]==a["active_revision_id"]),None)
     return result
@@ -125,6 +128,7 @@ class ProposalIn(BaseModel):
     phase: Annotated[str,Field(max_length=200)]=""
     explanation: Annotated[str,Field(max_length=8000)]=""
     sources: Annotated[list[Annotated[str,Field(min_length=1,max_length=2000)]],Field(max_length=30)]=[]
+    resource_ids: Annotated[list[str],Field(max_length=30)]=[]
     author: Annotated[str,Field(min_length=1,max_length=200)]
     author_kind: Literal["human","agent"]="agent"
     @field_validator("author")
@@ -155,6 +159,7 @@ class WorkoutIn(BaseModel):
     scheduled_at: datetime
     sets: Annotated[list[PlannedSetIn],Field(max_length=500)]=[]
     revision: int|None=None
+    source_prescription_id: str|None=None
     @field_validator("name")
     @classmethod
     def clean(cls,v):
@@ -195,6 +200,7 @@ def replace_sets(c,wid,sets):
                   (p.id or uid(),wid,m["id"],m["name"],pos,p.resistance,p.unit,p.repetitions))
 
 def register(app,path,database):
+    from . import pass3
     @app.post("/api/anatomy",status_code=201)
     def register_anatomy(p:AnatomyIn):
         with database(path) as c:
@@ -208,12 +214,15 @@ def register(app,path,database):
         with database(path) as c:return association_list(c,mid)
     @app.post("/api/movements/{mid}/associations",status_code=201)
     def propose(mid:str,p:ProposalIn):
-        if p.action=="associate" and (not p.role.strip() or not p.sources):raise HTTPException(422,"An evidenced association needs a role and at least one source")
+        if p.action=="associate" and (not p.role.strip() or not (p.sources or p.resource_ids)):raise HTTPException(422,"An evidenced association needs a role and at least one source")
         if p.action=="remove" and not p.explanation.strip():raise HTTPException(422,"Explain proposed removal")
         with database(path) as c:
             c.execute("BEGIN IMMEDIATE")
             a=association(c,mid,p.anatomy_id)
             rid=revision(c,a,action=p.action,status="proposed",role=p.role,phase=p.phase,explanation=p.explanation,sources=p.sources,author=p.author,author_kind=p.author_kind)
+            for resource_id in dict.fromkeys(p.resource_ids):
+                pass3.link(c,mid,resource_id)
+                c.execute("INSERT INTO revision_resources VALUES (?,?)",(rid,resource_id))
             return {"association_id":a["id"],"revision_id":rid}
     @app.post("/api/associations/proposals/{rid}/review")
     def review(rid:str,p:ReviewIn):
@@ -223,6 +232,7 @@ def register(app,path,database):
             if r["status"]!="proposed" or one(c,"SELECT id FROM association_revisions WHERE proposal_id=?",(rid,)):raise HTTPException(409,"Proposal already resolved or not a proposal")
             if p.decision=="accept" and a["active_revision_id"]!=r["base_revision_id"]:raise HTTPException(409,"Association changed; submit a new proposal against current revision")
             rev=revision(c,a,action=r["action"],status="accepted" if p.decision=="accept" else "rejected",role=r["role"],phase=r["phase"],explanation=r["explanation"],sources=json.loads(r["sources"]),author=p.reviewer.strip() or "Local user",author_kind="human",verification="reviewed" if p.decision=="accept" else "unverified",proposal_id=rid,review_note=p.note)
+            c.execute("INSERT INTO revision_resources SELECT ?,resource_id FROM revision_resources WHERE revision_id=?",(rev,rid))
             return {"revision_id":rev,"decision":p.decision}
     @app.get("/api/workouts")
     def workouts():
@@ -235,13 +245,13 @@ def register(app,path,database):
         with database(path) as c:
             c.execute("BEGIN IMMEDIATE")
             wid=uid();c.execute("INSERT INTO workouts(id,name,scheduled_at,status,created_at) VALUES (?,?,?,'planned',?)",(wid,p.name,p.scheduled_at.isoformat(),now()))
-            replace_sets(c,wid,p.sets);return workout_rows(c,wid)[0]
+            replace_sets(c,wid,p.sets);pass3.assign(c,wid,p.source_prescription_id);return workout_rows(c,wid)[0]
     @app.put("/api/workouts/{wid}")
     def update_workout(wid:str,p:WorkoutIn):
         with database(path) as c:
             c.execute("BEGIN IMMEDIATE");w=need(c,"workouts",wid)
             if w["status"]!="planned" or p.revision!=w["revision"]:raise HTTPException(409,"Plan already started or changed; reload")
-            c.execute("UPDATE workouts SET name=?,scheduled_at=?,revision=revision+1 WHERE id=?",(p.name,p.scheduled_at.isoformat(),wid));replace_sets(c,wid,p.sets);return workout_rows(c,wid)[0]
+            c.execute("UPDATE workouts SET name=?,scheduled_at=?,revision=revision+1 WHERE id=?",(p.name,p.scheduled_at.isoformat(),wid));replace_sets(c,wid,p.sets);pass3.assign(c,wid);return workout_rows(c,wid)[0]
     @app.post("/api/workouts/{wid}/state")
     def workout_state(wid:str,p:WorkoutAction):
         with database(path) as c:

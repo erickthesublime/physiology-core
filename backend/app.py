@@ -7,7 +7,7 @@ import json
 import os
 import sqlite3
 import uuid
-from . import pass2
+from . import pass2, pass3
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -83,11 +83,11 @@ def init_db(path, asset_dir):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with database(path) as conn:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2):
+        if version not in (0, 1, 2, 3):
             raise RuntimeError(f"Unsupported database version {version}")
-        if version == 1:
+        if version in (1, 2):
             # SQLite backup captures any WAL pages; do not copy a live database file.
-            backup = path.with_name(path.name + ".pre-pass2-" + uuid.uuid4().hex[:12] + ".bak")
+            backup = path.with_name(path.name + (".pre-pass2-" if version == 1 else ".pre-pass3-") + uuid.uuid4().hex[:12] + ".bak")
             fd = os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             os.close(fd)
             dest = sqlite3.connect(backup)
@@ -97,7 +97,8 @@ def init_db(path, asset_dir):
         conn.execute("BEGIN IMMEDIATE")
         # Recheck under write lock in case another launcher migrated concurrently.
         version = conn.execute("PRAGMA user_version").fetchone()[0]
-        pass2.migrate(conn, version)
+        if version < 2: pass2.migrate(conn, version)
+        pass3.migrate(conn, max(version, 2))
         conn.execute("UPDATE anatomy SET has_geometry=0")
         for p in parts:
             conn.execute("""INSERT INTO anatomy(id,name,kind,laterality,element_id,representation_id,group_id,has_geometry) VALUES (?,?,?,?,?,?,?,1)
@@ -193,7 +194,9 @@ def create_app(db_path=None, asset_dir=None, frontend_dir=None):
             if not request.headers.get("content-type","").lower().startswith("application/json"):
                 return JSONResponse({"detail":"JSON required"},status_code=415)
         response=await call_next(request)
-        if request.url.path.startswith("/api/"): response.headers["Cache-Control"]="no-store"
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"]="no-store"
+            response.headers["Cross-Origin-Resource-Policy"]="same-origin"
         return response
 
     @app.get("/api/anatomy")
@@ -286,6 +289,7 @@ def create_app(db_path=None, asset_dir=None, frontend_dir=None):
                     "executions":[e for e in execution_rows(conn) if e["movement_id"]==mid],
                     "workouts":[w for w in pass2.workout_rows(conn) if any(p["movement_id"]==mid for p in w["sets"]) or any(e["movement_id"]==mid for e in w["executions"])]}
     pass2.register(app,path,database)
+    pass3.register(app,path,database)
     app.mount("/models",StaticFiles(directory=assets,check_dir=False),name="models")
     if (frontend / "assets").is_dir():
         app.mount("/assets",StaticFiles(directory=frontend/"assets"),name="frontend-assets")

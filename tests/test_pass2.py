@@ -76,6 +76,6 @@ class Pass2(unittest.TestCase):
             h=c.get("/api/movements/m/associations").json()[0];self.assertEqual(h["active"]["author_kind"],"migration")
         backups=list(db.parent.glob("legacy.sqlite3.pre-pass2-*.bak"));self.assertEqual(len(backups),1)
         with sqlite3.connect(backups[0]) as c:self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0],1)
-        with sqlite3.connect(db) as c:self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0],2);self.assertEqual(c.execute("PRAGMA foreign_key_check").fetchall(),[])
+        with sqlite3.connect(db) as c:self.assertEqual(c.execute("PRAGMA user_version").fetchone()[0],3);self.assertEqual(c.execute("PRAGMA foreign_key_check").fetchall(),[])
         with TestClient(create_app(db,ASSETS)) as c:self.assertEqual(len(c.get("/api/movements/m/associations").json()[0]["history"]),1)
 if __name__=="__main__":unittest.main()
