@@ -103,7 +103,7 @@ def init_db(path, asset_dir):
         for p in parts:
             conn.execute("""INSERT INTO anatomy(id,name,kind,laterality,element_id,representation_id,group_id,has_geometry) VALUES (?,?,?,?,?,?,?,1)
                 ON CONFLICT(id) DO UPDATE SET element_id=excluded.element_id,
-                representation_id=excluded.representation_id, group_id=excluded.group_id, has_geometry=1""",
+                representation_id=excluded.representation_id, group_id=COALESCE(anatomy.group_id,excluded.group_id), has_geometry=1""",
                 (p["id"],p["name"],p["kind"],p["laterality"],p["element_id"],p["representation_id"],p.get("group_id")))
 
     path.chmod(0o600)
@@ -193,6 +193,8 @@ def create_app(db_path=None, asset_dir=None, frontend_dir=None):
             if not request.headers.get("content-type","").lower().startswith("application/json"):
                 return JSONResponse({"detail":"JSON required"},status_code=415)
         response=await call_next(request)
+        if request.url.path.startswith("/models/"):
+            response.headers["Cache-Control"]="no-cache"
         if request.url.path.startswith("/api/"):
             response.headers["Cache-Control"]="no-store"
             response.headers["Cross-Origin-Resource-Policy"]="same-origin"

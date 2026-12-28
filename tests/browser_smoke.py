@@ -11,7 +11,7 @@ with sync_playwright() as p:
     errors=[]
     page.on("pageerror",lambda e:errors.append(str(e)))
     page.goto(URL)
-    expect(page.locator(".structure")).to_have_count(11)
+    expect(page.locator(".structure")).to_have_count(len(page.request.get(URL+"/api/manifest").json()["parts"]))
     expect(page.locator(".viewer-status")).to_have_count(0,timeout=20000)
     canvas=page.locator("canvas");expect(canvas).to_be_visible()
     # Select actual geometry by raycast; probe interior of centered model until hit.

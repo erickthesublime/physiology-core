@@ -107,8 +107,14 @@ def build_archive(raw, wanted, target, temp):
         with zipfile.ZipFile(path) as z:
             for member in z.namelist():
                 p = Path(member)
-                if p.suffix == ".obj" and p.stem in wanted and p.stem not in found:
-                    found[p.stem] = (path, member)
+                if p.suffix == ".obj" and p.stem in wanted:
+                    if p.stem in found:
+                        original, original_member = found[p.stem]
+                        with zipfile.ZipFile(original) as source:
+                            if source.read(original_member) != z.read(member):
+                                raise RuntimeError(f"Source cache mismatch for {p.stem}")
+                    else:
+                        found[p.stem] = (path, member)
     missing = wanted - found.keys()
     if missing:
         downloaded = temp / "download.zip"
@@ -155,6 +161,8 @@ def stage(record, root=ROOT):
             if old["inputs"].get(name) != digest(raw / name):
                 raise RuntimeError(f"Cached source metadata changed: {name}")
         selection = old["parts"] + [match]
+        if len({p["element_id"] for p in selection}) != len(selection):
+            raise RuntimeError("A source element cannot represent multiple anatomical identities")
         # Re-resolve every selected identity against the same catalog. Never drop
         # an existing part, switch its source element, or relabel related anatomy.
         for part in selection:

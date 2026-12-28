@@ -1,5 +1,5 @@
 """Run with Blender 4.x: blender -b --factory-startup --disable-autoexec -P build_arm.py -- RAW_DIR OUTPUT_DIR"""
-import bpy, csv, hashlib, json, math, pathlib, sys, tempfile, zipfile
+import bpy, csv, hashlib, json, math, pathlib, re, sys, tempfile, zipfile
 from mathutils import Matrix, Vector
 
 args = sys.argv[sys.argv.index("--")+1:]
@@ -44,6 +44,7 @@ def bounds(obj):
     xyz = [obj.matrix_world @ Vector(v) for v in obj.bound_box]
     return [[min(v[i] for v in xyz) for i in range(3)], [max(v[i] for v in xyz) for i in range(3)]]
 parts = []
+source_members = {}
 archive_count = 0
 with zipfile.ZipFile(ARCHIVE) as z, tempfile.TemporaryDirectory() as td:
     members = {pathlib.PurePosixPath(n).name: n for n in z.namelist() if n.lower().endswith(".obj")}
@@ -56,7 +57,14 @@ with zipfile.ZipFile(ARCHIVE) as z, tempfile.TemporaryDirectory() as td:
         assert catalog[fid]["en"] == label
         mesh_id = matches[0]["element file id"]
         filename = mesh_id+".obj"
-        source = z.read(members[filename]); path = pathlib.Path(td)/filename; path.write_bytes(source)
+        source = z.read(members[filename])
+        header = dict(re.findall(rb"^# (File ID|Representation ID|Concept ID|Compatibility version) : ([^\r\n]+)", source[:4096], re.M))
+        assert header.get(b"File ID") == mesh_id.encode() and header.get(b"Compatibility version") == b"4.0", (fid, mesh_id, header)
+        assert header.get(b"Concept ID") == fid.encode() and header.get(b"Representation ID") == catalog[fid]["representation id"].encode(), (fid, mesh_id, header)
+        assert mesh_id not in source_members, ("Source element already assigned", mesh_id)
+        source_members[mesh_id] = {"concept_id": fid, "representation_id": catalog[fid]["representation id"],
+                                   "sha256": hashlib.sha256(source).hexdigest(), "crc32": format(z.getinfo(members[filename]).CRC, "08x")}
+        path = pathlib.Path(td)/filename; path.write_bytes(source)
         bpy.ops.object.select_all(action="DESELECT")
         before = set(bpy.data.objects)
         bpy.ops.wm.obj_import(filepath=str(path), forward_axis="Y", up_axis="Z")
@@ -97,6 +105,6 @@ manifest={"dataset":"BodyParts3D 4.0, IS-A, 99% polygon reduction",
  "archive_obj_count":archive_count, "archive_scope":"full" if archive_count==2234 else "sample/subset",
  "frame":{"source_assumption":"mm, Z-up","gltf_transform":"(x,y,z) -> (0.001*x,0.001*z,-0.001*y)","individual_centering":False},
  "groups":[{"id":"right-biceps-brachii","name":"Right biceps brachii"},{"id":"right-triceps-brachii","name":"Right triceps brachii"}],
- "parts":parts}
+ "source_members":source_members, "parts":parts}
 (OUT/"manifest.json").write_text(json.dumps(manifest,indent=2)+"\n")
 print("RESULT",json.dumps(parts))

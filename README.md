@@ -144,7 +144,7 @@ The initial fetch obtains official metadata and only the 11 source OBJ members n
 With the application running, acquire geometry by an already registered, exact FMA identity:
 
 ```sh
-python agent.py acquire-geometry FMA34680
+python agent.py acquire-geometry FMA13373
 ```
 
 The command inspects the existing anatomy through the local API, checks the official
@@ -172,10 +172,56 @@ official 4.0 IS-A metadata. The command returns `unavailable` (exit 3) and repor
 name-match candidates, not verified ontology links. The source does have three
 separate exact FMA parts: `FMA34690` clavicular, `FMA45874` abdominal, and
 `FMA79979` sternocostal. Register these independently if desired; they must not be
-relabelled as the whole muscle. The whole muscle remains geometry-free.
+relabelled as the whole muscle. The whole muscle remains geometry-free. To acquire the independently identified
+clavicular part (skip registration if it already exists):
+
+```sh
+python agent.py register-anatomy "clavicular part of right pectoralis major" --fma FMA34690 --kind muscle --laterality right
+python agent.py acquire-geometry FMA34690
+# Stop the running launcher, then:
+./launch.sh
+```
+
+The official OBJ header for FJ1447 confirms FMA34690 / BP5582 / FJ1447.
+The acquisition verifies the header against the exact catalog entry and records the
+source CRC and SHA-256 in the manifest. A source element cannot be assigned to
+multiple anatomical identities. If range requests fail, `bash anatomy/fetch.sh --full`
+caches the complete source archive without replacing the existing model.
+
 `FMA34680` (clavicular part of right deltoid) maps uniquely to `FJ1468`.
 The geometry verifier checks each exported ID, source element, identity transform,
 and metre-scale bounds. Test the API with a temporary DB, never your personal DB.
+
+With the app stopped and **no pending build**, a previous generation can be restored
+without deleting the current one or changing anatomical identities/history:
+
+```sh
+test ! -e anatomy/generated.pending && \
+  python anatomy/verify_glb.py anatomy/generated.previous && \
+  mv anatomy/generated "anatomy/.geometry-rollback-$(date +%s)" && \
+  mv anatomy/generated.previous anatomy/generated
+./launch.sh
+```
+
+The next launch reconciles geometry availability only. If a move fails, stop and
+restore the saved directory before launching. The initial selection and added records
+are retained across normal restarts; the launcher only retains the immediately
+previous generation automatically.
+
+Opt-in actual Blender/CLI/Three.js test using a temporary database and asset copies:
+requires the original baseline (or a retained previous baseline without FMA34690),
+raw source cache, Playwright, and Chromium.
+
+```sh
+(cd frontend && npm run build)
+CHROMIUM=/usr/bin/chromium python tests/geometry_integration.py
+python -m unittest discover -s tests -p 'test*.py'
+```
+
+The integration verifies refusal for FMA13373, independent acquisition of FMA34690,
+byte-identical existing individual GLBs, stage/restart activation, actual WebGL
+raycasts (including the new mesh), hiding/isolation, unchanged proposal and
+execution history, rollback and SQLite integrity.
 
 Outputs (gitignored):
 - `anatomy/generated/right_upper_limb.glb`: independently named nodes in one scene.
