@@ -4,6 +4,7 @@ from playwright.sync_api import sync_playwright, expect
 URL=os.environ.get("PHYSIOLOGY_TEST_URL")
 if not URL:
     raise SystemExit("Set PHYSIOLOGY_TEST_URL to a server running with a separate temporary PHYSIOLOGY_DB.")
+expect.set_options(timeout=15000)
 with sync_playwright() as p:
     browser=p.chromium.launch(executable_path=os.environ.get("CHROMIUM","/usr/bin/chromium"),headless=True,args=["--no-sandbox","--enable-unsafe-swiftshader","--use-angle=swiftshader"])
     page=browser.new_page(viewport={"width":1440,"height":900},device_scale_factor=1)
@@ -48,13 +49,99 @@ with sync_playwright() as p:
     expect(page.locator(".inspector")).to_contain_text("25 lb × 8 reps")
     page.get_by_role("button",name="Movements",exact=True).click()
     page.get_by_label("Search movements").fill("Browser right")
+    # A deliberately different identity, similar to a modeled muscle name.
+    # Register it and submit a pending proposal without assigning any geometry.
+    m=next(m for m in page.request.get(URL+"/api/movements").json() if m["name"]=="Browser right curl")
+    response=page.request.post(URL+"/api/anatomy",data={"name":"Brachioradialis (general identity)","kind":"muscle","laterality":"unspecified"})
+    assert response.status==201,response.text()
+    general=response.json()["id"]
+    response=page.request.post(URL+"/api/movements/"+m["id"]+"/associations",data={"anatomy_id":general,"role":"General fixture role","sources":["Fixture source"],"author":"Test agent"})
+    assert response.status==201,response.text()
     page.get_by_role("button",name="Knowledge",exact=True).click()
     page.get_by_label("Anatomical structure").select_option("FMA38486")
     page.get_by_label("Functional role").fill("Fixture role")
     page.get_by_label("Sources (one citation or URL per line)").fill("Fixture citation (test only)")
-    page.get_by_role("button",name="Submit proposal").click()
-    page.get_by_role("button",name="Accept",exact=True).click()
-    expect(page.locator(".knowledge")).to_contain_text("accepted · reviewed")
+    with page.expect_response(lambda r:r.url.endswith("/associations") and r.request.method=="POST") as submitted:
+        page.get_by_role("button",name="Submit proposal").click()
+    assert submitted.value.status==201,submitted.value.text()
+    assert submitted.value.request.post_data_json["anatomy_id"]=="FMA38486"
+    # Wait for the actual reviewed movement response, then verify the card.
+    detail=page.request.get(URL+"/api/movements/"+m["id"]).json()
+    assert any(a["anatomy_id"]=="FMA38486" for a in detail["associations"]),detail
+    # Inspection must never switch the review workspace, clear a draft,
+    # move the review scroll position, or silently map a general identity.
+    review=page.locator(".inspector")
+    inspection=page.locator(".anatomy-inspection")
+    exact=page.locator('.association-identity[data-anatomy-id="FMA38486"]').locator("..")
+    expect(exact.get_by_role("button",name="Accept",exact=True)).to_be_visible()
+    pending=exact.get_by_role("button",name=re.compile("Inspect anatomy:"))
+    pending.scroll_into_view_if_needed()
+    page.get_by_role("button",name="Hide right brachioradialis",exact=True).click()
+    expect(page.get_by_role("button",name="Show right brachioradialis",exact=True)).to_be_visible()
+    scroll=review.evaluate("(el)=>el.scrollTop")
+    pending.click()
+    expect(inspection).to_have_attribute("data-anatomy-id","FMA38486")
+    expect(inspection).to_contain_text("Exact geometry available")
+    expect(page.get_by_role("button",name="Hide right brachioradialis",exact=True)).to_be_visible()
+    expect(pending).to_have_attribute("aria-pressed","true")
+    assert review.evaluate("(el)=>el.scrollTop")==scroll
+    page.get_by_role("button",name="brachialis",exact=True).click()
+    expect(inspection).to_have_attribute("data-anatomy-id","FMA37668")
+    expect(exact.get_by_role("button",name="Accept",exact=True)).to_be_visible()
+    assert review.evaluate("(el)=>el.scrollTop")==scroll
+    # An accepted association is equally inspectable; related model parts
+    # are explicit separate identities, not the target of any review action.
+    accepted=page.locator('.association-identity[data-anatomy-id="FMA37684"]')
+    accepted.get_by_role("button").click()
+    expect(inspection).to_have_attribute("data-anatomy-id","FMA37684")
+    expect(inspection).to_contain_text("Related model parts")
+    related=inspection.get_by_role("button",name=re.compile("Inspect related anatomy:")).first
+    related_id=related.get_attribute("aria-label").rsplit("(",1)[-1].rstrip(")")
+    assert related_id!="FMA37684"
+    scroll=review.evaluate("(el)=>el.scrollTop")
+    related.click()
+    expect(inspection).to_have_attribute("data-anatomy-id",related_id)
+    expect(accepted.get_by_role("button")).to_have_attribute("aria-pressed","false")
+    assert review.evaluate("(el)=>el.scrollTop")==scroll
+    # Real canvas raycasting while still reviewing. Keep geometry visible.
+    page.get_by_role("button",name="Show all").click()
+    bounds=canvas.bounding_box()
+    found=False
+    for dx,dy in [(0,0),(-40,0),(40,0),(0,-70),(0,70),(-60,-70),(60,70),(-80,80),(80,-80)]:
+        page.mouse.click(bounds["x"]+bounds["width"]/2+dx,bounds["y"]+bounds["height"]/2+dy)
+        if inspection.get_attribute("data-anatomy-id")!=related_id:found=True;break
+    assert found,"Canvas did not select a different anatomical identity during review"
+    expect(page.locator(".knowledge")).to_be_visible()
+    assert review.evaluate("(el)=>el.scrollTop")==scroll
+    # A general identity must not silently highlight its similarly named right counterpart.
+    generic=page.locator('.association-identity[data-anatomy-id="'+general+'"]').locator("..")
+    generic.get_by_role("button",name=re.compile("Inspect anatomy:")).click()
+    expect(inspection).to_have_attribute("data-anatomy-id",general)
+    expect(inspection).to_contain_text("unspecified · muscle")
+    expect(inspection).to_contain_text("No exact geometry available")
+    expect(inspection).to_contain_text("No related geometry has been established")
+    expect(inspection.locator(".related-buttons")).to_have_count(0)
+    expect(page.get_by_role("button",name="Isolate",exact=True)).to_be_disabled()
+    expect(page.get_by_role("button",name="Toggle visibility",exact=True)).to_be_disabled()
+    expect(generic.get_by_role("button",name="Reject",exact=True)).to_be_visible()
+    expect(exact.get_by_role("button",name="Accept",exact=True)).to_be_visible()
+    # Keep a new proposal draft intact while comparing anatomy.
+    page.get_by_label("Functional role").fill("Unsubmitted draft")
+    page.get_by_role("button",name="brachialis",exact=True).click()
+    expect(page.get_by_label("Functional role")).to_have_value("Unsubmitted draft")
+    # Review the proposal the user chose, regardless of the inspected identity.
+    generic.get_by_role("button",name="Reject",exact=True).click()
+    expect(generic.get_by_role("button",name="Reject",exact=True)).to_have_count(0)
+    exact.get_by_role("button",name="Accept",exact=True).click()
+    expect(exact).to_contain_text("accepted · reviewed")
+    expect(exact.get_by_role("button",name="Accept",exact=True)).to_have_count(0)
+    detail=page.request.get(URL+"/api/movements/"+m["id"]).json()
+    assert "FMA38486" in detail["movement"]["anatomy_ids"]
+    assert general not in detail["movement"]["anatomy_ids"]
+    expect(page.get_by_label("Functional role")).to_have_value("Unsubmitted draft")
+    # Explicitly choosing Anatomy still displays the existing record.
+    page.get_by_role("button",name="Anatomy",exact=True).click()
+    expect(page.locator(".detail-heading")).to_contain_text("FMA37668")
     page.get_by_role("button",name="Workouts",exact=True).click()
     page.get_by_role("button",name="+ New workout").click()
     page.get_by_label("Name",exact=True).fill("Browser workout")
@@ -144,4 +231,4 @@ with sync_playwright() as p:
     expect(page.get_by_text("Fixture technique cue",exact=True)).to_be_visible()
     assert not errors,errors
     browser.close()
-print("PASS: real WebGL raycast, isolation, notes, movement, execution, reload, shared anatomy history, review, planning, deviations, skip, extra set, completion, prescription forks, program scheduling, resources, demonstrations, technique, delegation")
+print("PASS: real WebGL raycast, isolation, notes, movement, execution, reload, shared anatomy history, review inspection and scroll, exact/related/unavailable geometry, draft retention, review identity, planning, deviations, skip, extra set, completion, prescription forks, program scheduling, resources, demonstrations, technique, delegation")
