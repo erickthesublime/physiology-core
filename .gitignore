@@ -8,3 +8,8 @@ data/
 *.db-*
 .env
 __pycache__/
+.venv/
+node_modules/
+dist/
+*.pyc
+.pytest_cache/

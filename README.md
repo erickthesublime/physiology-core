@@ -1,8 +1,39 @@
 # physiology-core
 
-Local-first personal physiology: connect anatomical identity, geometry, movement definitions, authored observations and historical executions. This first pass is deliberately an asset-pipeline experiment, not the React/FastAPI application.
+Local-first personal physiology: connect anatomical identity, geometry, movement definitions, authored observations and historical executions. The asset-pipeline experiment now supports a minimal working React/Three.js and FastAPI/SQLite application.
 
-## Run on Arch Linux
+## Launch the application on Arch Linux
+From your existing checkout:
+```sh
+git pull
+sudo pacman -S --needed python nodejs npm
+./launch.sh
+```
+Open http://127.0.0.1:8765 in Firefox or Chromium. Ctrl+C stops the local server.
+First run creates a Python virtual environment and installs pinned npm packages from the lockfile. The launcher builds the frontend and serves it with the API on loopback only. If the generated anatomy does not already exist, run the asset workflow below first.
+
+The SQLite database is in `$XDG_DATA_HOME/physiology-core/physiology.sqlite3` (defaults to `~/.local/share/physiology-core/physiology.sqlite3`); override via `PHYSIOLOGY_DB` if desired. Back it up separately when the app is stopped. It is not part of Git. Do not expose this unauthenticated local application over the network.
+
+### First workflow
+1. Rotate (left drag), pan (right drag), zoom (scroll), click a muscle or bone to select it. The left registry also selects structures. Use Isolate, Toggle visibility, Show all and Frame.
+2. On Anatomy, enter a note and save. Notes are independent timestamped records.
+3. Create a movement from the selected anatomy, or from Movements. Check as many structures as needed, then save.
+4. Select Record on a movement, enter resistance (lb/kg), repetitions and time, and record the execution.
+5. Return to each associated anatomical structure or History. The same execution ID is retrieved from all associated structures. Reload/restart and it remains available.
+6. Editing a movement preserves the historical execution's name and anatomical associations as captured at recording; future executions use the updated definition.
+
+No loading magnitude is attributed to any individual muscle. An association records possible involvement, not a measurement of muscle force. The current scope is resistance/repetition sets only; no planning or clinical assessments.
+
+### Tests
+```sh
+# After running the asset workflow:
+.venv/bin/python -m pip install -r backend/requirements-dev.txt
+.venv/bin/python -m unittest discover -s tests -v
+(cd frontend && npm run build)
+```
+The API tests use temporary databases, not personal records. Optional real-browser smoke test: install Python playwright and its Chromium browser, start the app with a fresh temporary PHYSIOLOGY_DB, and run `PHYSIOLOGY_TEST_URL=http://127.0.0.1:8765 python tests/browser_smoke.py`. Do not run the smoke test against your real data, as it creates test records.
+
+## Asset acquisition on Arch Linux
 
 ```sh
 sudo pacman -S --needed blender python curl git
@@ -16,7 +47,7 @@ Outputs (gitignored):
 - `anatomy/generated/parts/FMA*.glb`: individual assets with the same global frame.
 - `anatomy/generated/manifest.json`: concept, representation and element IDs, bounds, counts, source SHA-256, attribution, license, conversion and local muscle groups.
 
-Open the combined GLB in Blender (File > Import > glTF 2.0) and frame all objects with Home. Select a named node in the Outliner. The next pass can consume the file in Three.js, using GLTFLoader and Raycaster; node extras.anatomy_id is the lookup key. Application data will remain in a separate local SQLite database outside Git. Do not store personal measurements in this repo.
+Open the combined GLB in Blender (File > Import > glTF 2.0) and frame all objects with Home. Select a named node in the Outliner. The frontend consumes the file in Three.js, using GLTFLoader and Raycaster; node extras.anatomy_id is the lookup key. Application data remains in a separate local SQLite database outside Git. Do not store personal measurements in this repo.
 
 ## Research and validation (2026-12-28)
 
@@ -53,10 +84,6 @@ Downloaded the Blender template; full opening exceeded environment memory, but b
 
 ## Next pass
 
-1. Load manifest and the combined GLB in a React/Three.js frontend.
-2. Select geometry by raycasting and resolve stable anatomical identity through FastAPI/SQLite.
-3. Persist notes, movement definitions, many-to-many anatomy associations and independent execution records. Groups for whole biceps/triceps are local identifiers, not claimed FMA concepts.
-4. Retrieve a single execution via either associated anatomical structure across restarts.
-5. Move the curated import list into a configurable registry before general anatomy expansion.
+Move the curated import list into a configurable registry before general anatomy expansion. Groups for whole biceps/triceps are local identifiers, not claimed FMA concepts. Add routine planning and coverage views only after the core workflow has been used and evaluated.
 
 The dataset is a generic adult male model, not a scan of the user; mesh dimensions do not measure personal strength, muscle forces or injury risk. Workouts and biomechanical estimates are distinct records.
