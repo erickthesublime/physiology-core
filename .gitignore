@@ -1,0 +1,10 @@
+raw/
+generated/
+data/
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite*
+*.db-*
+.env
+__pycache__/
