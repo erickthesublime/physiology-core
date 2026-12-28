@@ -60,7 +60,10 @@ class DatabaseTests(unittest.TestCase):
         self.assertEqual(r.status_code,200,r.text)
         self.assertEqual(self.client.get("/api/anatomy/FMA37684").json()["movements"],[])
         self.assertEqual(self.client.get("/api/anatomy/FMA37684").json()["executions"][0]["id"],e["id"])
-        self.assertEqual(self.client.get("/api/anatomy/FMA37699").json()["executions"],[])
+        later=self.client.get("/api/anatomy/FMA37699").json()["executions"][0]
+        self.assertEqual(later["id"],e["id"])
+        self.assertEqual(later["association_basis"],"current")
+        self.assertNotIn("FMA37699",later["anatomy_ids"])
         future=self.execution(m["id"]).json()
         self.assertEqual(future["anatomy_ids"],["FMA37699"])
         self.assertEqual(future["movement_name"],"Revised")

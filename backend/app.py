@@ -7,6 +7,7 @@ import json
 import os
 import sqlite3
 import uuid
+from . import pass2
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -82,17 +83,29 @@ def init_db(path, asset_dir):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with database(path) as conn:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1):
+        if version not in (0, 1, 2):
             raise RuntimeError(f"Unsupported database version {version}")
+        if version == 1:
+            # SQLite backup captures any WAL pages; do not copy a live database file.
+            backup = path.with_name(path.name + ".pre-pass2-" + uuid.uuid4().hex[:12] + ".bak")
+            fd = os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            os.close(fd)
+            dest = sqlite3.connect(backup)
+            try: conn.backup(dest)
+            finally: dest.close()
         conn.executescript(SCHEMA)
         conn.execute("BEGIN IMMEDIATE")
+        # Recheck under write lock in case another launcher migrated concurrently.
+        version = conn.execute("PRAGMA user_version").fetchone()[0]
+        pass2.migrate(conn, version)
+        conn.execute("UPDATE anatomy SET has_geometry=0")
         for p in parts:
-            conn.execute("""INSERT INTO anatomy VALUES (?,?,?,?,?,?,?)
+            conn.execute("""INSERT INTO anatomy(id,name,kind,laterality,element_id,representation_id,group_id,has_geometry) VALUES (?,?,?,?,?,?,?,1)
                 ON CONFLICT(id) DO UPDATE SET name=excluded.name, kind=excluded.kind,
                 laterality=excluded.laterality, element_id=excluded.element_id,
-                representation_id=excluded.representation_id, group_id=excluded.group_id""",
+                representation_id=excluded.representation_id, group_id=excluded.group_id, has_geometry=1""",
                 (p["id"],p["name"],p["kind"],p["laterality"],p["element_id"],p["representation_id"],p.get("group_id")))
-        conn.execute("PRAGMA user_version=1")
+
     path.chmod(0o600)
     return manifest
 
@@ -107,7 +120,8 @@ class NoteIn(BaseModel):
 class MovementIn(BaseModel):
     name: Annotated[str, Field(min_length=1,max_length=160)]
     description: Annotated[str, Field(max_length=4000)] = ""
-    anatomy_ids: Annotated[list[str], Field(min_length=1,max_length=1000)]
+    anatomy_ids: Annotated[list[str], Field(max_length=1000)] = []
+    expected_anatomy_ids: list[str] | None = None
     @field_validator("name")
     @classmethod
     def strip_name(cls, v):
@@ -121,6 +135,8 @@ class MovementIn(BaseModel):
 
 class ExecutionIn(BaseModel):
     movement_id: str
+    workout_id: str | None = None
+    planned_set_id: str | None = None
     resistance: Annotated[float, Field(ge=0,le=100000,allow_inf_nan=False)]
     unit: Literal["lb","kg"]
     repetitions: Annotated[int, Field(gt=0,le=100000,strict=True)]
@@ -148,11 +164,13 @@ def movement_rows(conn, aid=None):
 
 def execution_rows(conn, aid=None):
     if aid is None:
-        rows=read_rows(conn,"SELECT * FROM executions ORDER BY performed_at DESC,id DESC")
+        rows=read_rows(conn,"SELECT * FROM executions ORDER BY performed_at DESC,rowid DESC")
     else:
-        rows=read_rows(conn,"SELECT e.* FROM executions e JOIN execution_anatomy a ON e.id=a.execution_id WHERE a.anatomy_id=? ORDER BY e.performed_at DESC,e.id DESC",(aid,))
+        rows=read_rows(conn,"SELECT e.* FROM executions e WHERE EXISTS (SELECT 1 FROM execution_anatomy a WHERE a.execution_id=e.id AND a.anatomy_id=?) OR EXISTS (SELECT 1 FROM movement_anatomy a WHERE a.movement_id=e.movement_id AND a.anatomy_id=?) ORDER BY e.performed_at DESC,e.rowid DESC",(aid,aid))
     for row in rows:
         row["anatomy_ids"]=[r["anatomy_id"] for r in read_rows(conn,"SELECT anatomy_id FROM execution_anatomy WHERE execution_id=? ORDER BY anatomy_id",(row["id"],))]
+        if aid is not None:
+            row["association_basis"]="recorded" if aid in row["anatomy_ids"] else "current"
     return rows
 
 def create_app(db_path=None, asset_dir=None, frontend_dir=None):
@@ -191,7 +209,7 @@ def create_app(db_path=None, asset_dir=None, frontend_dir=None):
             require_anatomy(conn,[aid])
             return {"anatomy":read_rows(conn,"SELECT * FROM anatomy WHERE id=?",(aid,))[0],
               "notes":read_rows(conn,"SELECT * FROM notes WHERE anatomy_id=? ORDER BY created_at DESC,id",(aid,)),
-              "movements":movement_rows(conn,aid),"executions":execution_rows(conn,aid)}
+              "movements":movement_rows(conn,aid),"executions":execution_rows(conn,aid),"workouts":pass2.workout_rows(conn,aid=aid)}
     @app.post("/api/anatomy/{aid}/notes",status_code=201)
     def add_note(aid:str,payload:NoteIn):
         record={"id":new_id(),"anatomy_id":aid,"body":payload.body,"created_at":now()}
@@ -208,8 +226,20 @@ def create_app(db_path=None, asset_dir=None, frontend_dir=None):
         with database(path) as conn:
             require_anatomy(conn,payload.anatomy_ids)
             conn.execute("INSERT INTO movements VALUES (?,?,?,?)",(mid,payload.name,payload.description,now()))
-            conn.executemany("INSERT INTO movement_anatomy VALUES (?,?)",[(mid,a) for a in payload.anatomy_ids])
+            for aid in payload.anatomy_ids: pass2.manual_change(conn,mid,aid,True)
             return next(m for m in movement_rows(conn) if m["id"]==mid)
+    @app.post("/api/movements/starter")
+    def starter_movements():
+        # Opt-in names only; never imply complete anatomy or prescribe a routine.
+        names=["Dumbbell curl","Hammer curl","Triceps extension","Bench press","Push-up","Pull-up","Lat pulldown","Seated row","Overhead press","Lateral raise","Barbell squat","Leg press","Deadlift","Leg curl","Leg extension","Calf raise"]
+        with database(path) as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            existing={r["name"].strip().casefold() for r in movement_rows(conn)}
+            added=[]
+            for name in names:
+                if name.casefold() not in existing:
+                    mid=new_id();conn.execute("INSERT INTO movements VALUES (?,?,?,?)",(mid,name,"",now()));added.append(mid)
+            return {"added":added}
     @app.put("/api/movements/{mid}")
     def update_movement(mid:str,payload:MovementIn):
         with database(path) as conn:
@@ -218,8 +248,11 @@ def create_app(db_path=None, asset_dir=None, frontend_dir=None):
                 raise HTTPException(404,"Unknown movement")
             require_anatomy(conn,payload.anatomy_ids)
             conn.execute("UPDATE movements SET name=?,description=? WHERE id=?",(payload.name,payload.description,mid))
-            conn.execute("DELETE FROM movement_anatomy WHERE movement_id=?",(mid,))
-            conn.executemany("INSERT INTO movement_anatomy VALUES (?,?)",[(mid,a) for a in payload.anatomy_ids])
+            old={r["anatomy_id"] for r in read_rows(conn,"SELECT anatomy_id FROM movement_anatomy WHERE movement_id=?",(mid,))}
+            if payload.expected_anatomy_ids is not None and old!=set(payload.expected_anatomy_ids):raise HTTPException(409,"Anatomical links changed; reload movement before editing")
+            new=set(payload.anatomy_ids)
+            for aid in sorted(old-new):pass2.manual_change(conn,mid,aid,False)
+            for aid in sorted(new-old):pass2.manual_change(conn,mid,aid,True)
             return next(m for m in movement_rows(conn) if m["id"]==mid)
     @app.get("/api/executions")
     def executions():
@@ -232,11 +265,27 @@ def create_app(db_path=None, asset_dir=None, frontend_dir=None):
             m=conn.execute("SELECT * FROM movements WHERE id=?",(payload.movement_id,)).fetchone()
             if not m: raise HTTPException(404,"Unknown movement")
             associations=read_rows(conn,"SELECT anatomy_id FROM movement_anatomy WHERE movement_id=?",(m["id"],))
-            if not associations: raise HTTPException(409,"Movement has no associations")
-            conn.execute("INSERT INTO executions VALUES (?,?,?,?,?,?,?,?)",
-              (eid,m["id"],m["name"],payload.performed_at.isoformat(),payload.resistance,payload.unit,payload.repetitions,payload.notes))
+            if payload.planned_set_id and not payload.workout_id: raise HTTPException(422,"Planned set requires workout")
+            if payload.workout_id:
+                w=pass2.need(conn,"workouts",payload.workout_id)
+                if w["status"]!="active":raise HTTPException(409,"Workout must be active")
+            if payload.planned_set_id:
+                p=pass2.need(conn,"planned_sets",payload.planned_set_id)
+                if p["workout_id"]!=payload.workout_id or p["movement_id"]!=m["id"] or p["skipped_at"] or conn.execute("SELECT id FROM executions WHERE planned_set_id=?",(p["id"],)).fetchone():
+                    raise HTTPException(409,"Planned set does not match or is resolved")
+            conn.execute("INSERT INTO executions(id,movement_id,movement_name,performed_at,resistance,unit,repetitions,notes,workout_id,planned_set_id) VALUES (?,?,?,?,?,?,?,?,?,?)",
+              (eid,m["id"],m["name"],payload.performed_at.isoformat(),payload.resistance,payload.unit,payload.repetitions,payload.notes,payload.workout_id,payload.planned_set_id))
             conn.executemany("INSERT INTO execution_anatomy VALUES (?,?)",[(eid,a["anatomy_id"]) for a in associations])
             return next(e for e in execution_rows(conn) if e["id"]==eid)
+    @app.get("/api/movements/{mid}")
+    def movement_detail(mid:str):
+        with database(path) as conn:
+            pass2.need(conn,"movements",mid)
+            return {"movement":next(m for m in movement_rows(conn) if m["id"]==mid),
+                    "associations":pass2.association_list(conn,mid),
+                    "executions":[e for e in execution_rows(conn) if e["movement_id"]==mid],
+                    "workouts":[w for w in pass2.workout_rows(conn) if any(p["movement_id"]==mid for p in w["sets"]) or any(e["movement_id"]==mid for e in w["executions"])]}
+    pass2.register(app,path,database)
     app.mount("/models",StaticFiles(directory=assets,check_dir=False),name="models")
     if (frontend / "assets").is_dir():
         app.mount("/assets",StaticFiles(directory=frontend/"assets"),name="frontend-assets")

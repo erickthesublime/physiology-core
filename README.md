@@ -1,6 +1,6 @@
 # physiology-core
 
-Local-first personal physiology: connect anatomical identity, geometry, movement definitions, authored observations and historical executions. The asset-pipeline experiment now supports a minimal working React/Three.js and FastAPI/SQLite application.
+Local-first personal physiology: connect anatomical identity, geometry, movement definitions, authored observations and historical executions. The local React/Three.js and FastAPI/SQLite application now includes a movement library, reviewed anatomical knowledge, and a complete ordered workout lifecycle.
 
 ## Launch the application on Arch Linux
 From your existing checkout:
@@ -22,7 +22,54 @@ The SQLite database is in `$XDG_DATA_HOME/physiology-core/physiology.sqlite3` (d
 5. Return to each associated anatomical structure or History. The same execution ID is retrieved from all associated structures. Reload/restart and it remains available.
 6. Editing a movement preserves the historical execution's name and anatomical associations as captured at recording; future executions use the updated definition.
 
-No loading magnitude is attributed to any individual muscle. An association records possible involvement, not a measurement of muscle force. The current scope is resistance/repetition sets only; no planning or clinical assessments.
+No loading magnitude is attributed to any individual muscle. An association records possible involvement, not a measurement of muscle force. The current scope is resistance/repetition sets, planning and recording; no clinical assessments or calculated muscle loading.
+
+## Pass 2 — movement library and workouts
+
+1. In Movements, use **Add starter movement names** if desired. This opt-in, idempotent action registers 16 common names only; it does not invent evidence or prescribe a routine. Search by name or description. A movement may have zero anatomical associations; register and record it immediately.
+2. Use **Knowledge** on a movement to inspect its stable ID, effective links, proposals, authors, evidence, and revision history. Propose an association/revision with a role, phase, explanation and one or more real source citations. Accept or reject each proposal. Review status means the local reviewer accepted it, not that the software independently verified the science. Simple movement-editor checkboxes remain available for unverified manual links.
+3. Register missing anatomy in the left registry without importing geometry. Select it by its stable ID or name to view notes and history. Use a confirmed FMA ID when available, otherwise a locally assigned UUID. Geometry-free records have no highlight/visibility controls.
+4. In **Workouts**, create a dated plan, choose library movements and add individual sets, enter planned resistance/repetitions, copy sets, and reorder with arrows. Save before starting. Each planned set keeps its identity across reorder; after starting the original plan is immutable.
+5. Begin the workout, record actual values against a planned set, skip sets as needed, or add an unplanned set. The actual chronology is timestamp-ordered, with recording order as tie-breaker. Finish after every planned set is recorded or skipped. Unscheduled executions can still be recorded from Movements.
+6. Inspect the plan and its actual chronology from Workouts; inspect movement executions and workouts from Knowledge; select anatomy to see related plans and executions. An execution reached through a later effective association is explicitly labeled **Linked by current knowledge**. Its captured association IDs are never rewritten. A removed association does not remove historical recorded links.
+
+### Migration and personal data
+
+On first start, schema version 1 is upgraded to version 2 in a SQLite transaction. The app makes a separate SQLite backup named `physiology.sqlite3.pre-pass2-*.bak` next to the original database before upgrading. It retains original movement, note, execution and anatomy IDs. Existing movement links are migrated as unverified, with migration provenance. A failed migration rolls back; keep the backup. To return to Pass 1, stop the app and use the verified version-1 backup rather than opening a version-2 DB with the old code. New records made after migration won't be in the old backup. Never commit DB or backup files.
+
+### Agent interface
+
+With the app running, existing agents can use a documented local HTTP API or the standard-library CLI. They must not access the database directly. The CLI prints JSON and exits nonzero on errors.
+
+```sh
+python agent.py movements
+python agent.py anatomy
+python agent.py register-movement "A new movement"
+python agent.py inspect MOVEMENT_ID
+python agent.py register-anatomy "Structure name" --kind muscle --laterality right
+python agent.py propose MOVEMENT_ID ANATOMY_ID --author "Research agent" \
+  --role "Research-supported role" --phase "Applicable phase" \
+  --explanation "Explain evidence and limitations" --source "Real bibliographic citation or DOI URL"
+python agent.py review PROPOSAL_ID accept --reviewer "Your name"
+```
+
+Placeholders above are not scientific evidence. Research agents should resolve exact anatomical IDs and supply actual, checked sources. Agent proposals are pending until explicitly accepted by a reviewer. Rejecting does not change effective links. Stale proposals cannot be accepted over a newer active revision; re-propose after inspection. The local app is intentionally unauthenticated, so author/reviewer labels are declared provenance, not authenticated identities. The CLI review command is for explicit reviewer-authorized decisions, not automatic agent approval.
+
+| API | Purpose |
+|---|---|
+| GET /api/movements, GET /api/anatomy | Inspect library and anatomy registry |
+| POST /api/movements | Register name and optional description/links |
+| POST /api/anatomy | Register a geometry-free anatomical identity |
+| GET /api/movements/{id} | Details, evidence, executions, workouts |
+| GET /api/movements/{id}/associations | Effective revision and complete history |
+| POST /api/movements/{id}/associations | Pending proposal: anatomy_id, action, role, phase, explanation, sources, author, author_kind |
+| POST /api/associations/proposals/{revision_id}/review | Explicit acceptance/rejection: decision, reviewer, note |
+| GET/POST /api/workouts; GET/PUT /api/workouts/{id} | Plan, read, edit ordered individual sets |
+| POST /api/workouts/{id}/state | Start or finish |
+| POST /api/workouts/{id}/sets/{set_id}/skip | Skip with optional note |
+| POST /api/executions | Record actual set, optionally workout_id and planned_set_id |
+
+Open http://127.0.0.1:8765/docs for full request schemas, or use the app. No network exposure, embedded AI model, synchronization, or anatomical loading estimates are introduced.
 
 ### Tests
 ```sh
@@ -84,6 +131,6 @@ Downloaded the Blender template; full opening exceeded environment memory, but b
 
 ## Next pass
 
-Move the curated import list into a configurable registry before general anatomy expansion. Groups for whole biceps/triceps are local identifiers, not claimed FMA concepts. Add routine planning and coverage views only after the core workflow has been used and evaluated.
+Move the curated import list into a configurable registry before general anatomy expansion. Groups for whole biceps/triceps are local identifiers, not claimed FMA concepts. Add connected mobile execution and coverage views only after the workout workflow has been used and evaluated.
 
 The dataset is a generic adult male model, not a scan of the user; mesh dimensions do not measure personal strength, muscle forces or injury risk. Workouts and biomechanical estimates are distinct records.
