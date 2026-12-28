@@ -74,7 +74,7 @@ def resolve(record, catalog, mapping):
         if re.search(r"\b"+side+r"\b", name, re.I) and laterality != side:
             raise ValueError("Registered laterality disagrees with source catalog")
     element = row["element file id"]
-    if not re.fullmatch(r"FJ[0-9]+", element):
+    if not re.fullmatch(r"FJ[0-9]+M?", element):
         raise ValueError("Invalid official source element ID")
     return {"status": "exact", "id": fid, "name": name, "kind": record["kind"],
             "laterality": laterality, "group_id": None, "element_id": element,
