@@ -30,7 +30,7 @@ class DatabaseTests(unittest.TestCase):
         manifest=self.client.get("/api/manifest").json()
         a=self.client.get("/api/anatomy").json()
         self.assertEqual({r["id"] for r in a},{p["id"] for p in manifest["parts"]})
-        self.assertEqual(len(a),11)
+        self.assertGreaterEqual(len(a),11)
         r=self.client.get("/models/right_upper_limb.glb")
         self.assertEqual(r.status_code,200)
         self.assertEqual(r.content[:4],b"glTF")
@@ -49,7 +49,7 @@ class DatabaseTests(unittest.TestCase):
             self.assertEqual(restarted.get(f"/api/anatomy/{a}").json()["notes"][0]["id"],note["id"])
             self.assertEqual(restarted.get(f"/api/anatomy/{b}").json()["executions"][0]["id"],eid)
             self.assertEqual(len(restarted.get("/api/executions").json()),1)
-            self.assertEqual(len(restarted.get("/api/anatomy").json()),11)
+            self.assertEqual(len(restarted.get("/api/anatomy").json()),len(self.client.get("/api/manifest").json()["parts"]))
         with sqlite3.connect(self.db) as c:
             self.assertEqual(c.execute("PRAGMA integrity_check").fetchone()[0],"ok")
             self.assertEqual(c.execute("PRAGMA foreign_key_check").fetchall(),[])

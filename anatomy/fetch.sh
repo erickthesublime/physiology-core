@@ -1,6 +1,14 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
+# Never replace an expanded model with the original curated sample.
+exec 9>.geometry.lock
+flock 9
+if [[ -f generated/manifest.json ]]; then
+  python verify_glb.py generated
+  echo "Existing model retained. Use agent.py acquire-geometry to expand it."
+  exit 0
+fi
 mkdir -p raw
 base=https://dbarchive.biosciencedbc.jp/data/bodyparts3d/LATEST
 download() {

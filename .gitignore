@@ -15,3 +15,8 @@ dist/
 .pytest_cache/
 *.bak
 *.media/
+anatomy/generated.pending/
+anatomy/generated.previous/
+anatomy/.geometry-*
+anatomy/.geometry.lock
+anatomy/.launch.lock

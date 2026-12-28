@@ -128,7 +128,7 @@ The examples use placeholders, not evidence. Cite actual checked material and le
 | GET /api/delegations/{scope}/{id} | Context for resource, movement, workout (prescription), program, anatomy |
 | POST /api/movements/{id}/associations | Existing proposal fields plus optional resource_ids |
 
-API schema remains available at /docs. No cloud service, mobile connectivity, camera, physiological metrics, added geometry, or nutrition is included.
+API schema remains available at /docs. No cloud service, mobile connectivity, camera, physiological metrics, or nutrition is included.
 
 ## Asset acquisition on Arch Linux
 
@@ -137,7 +137,45 @@ sudo pacman -S --needed blender python curl git
 bash anatomy/fetch.sh
 ```
 
-The default fetch obtains official metadata and only the 11 source OBJ members needed for the experiment via HTTP range requests; it checks archive revision consistency and original ZIP CRCs. If the server stops supporting ranges, run `bash anatomy/fetch.sh --full` to download the complete 136 MiB archive. No third-party download service is used.
+The initial fetch obtains official metadata and only the 11 source OBJ members needed for the experiment via HTTP range requests; it checks archive revision consistency and original ZIP CRCs. If the server stops supporting ranges, run `bash anatomy/fetch.sh --full` to download the complete 136 MiB archive. No third-party download service is used. When a generated model already exists, `fetch.sh` verifies and retains it instead of reverting to the original eleven meshes.
+
+### Add anatomical geometry without discarding research
+
+With the application running, acquire geometry by an already registered, exact FMA identity:
+
+```sh
+python agent.py acquire-geometry FMA34680
+```
+
+The command inspects the existing anatomy through the local API, checks the official
+BodyParts3D 4.0 IS-A metadata, and accepts only a unique exact concept-to-element
+mapping with a matching registered name and laterality. It currently supports
+muscle and bone geometry. It downloads only missing original OBJ members using
+the existing CRC-checked range pipeline, or uses the verified local archive/cache.
+The original selection and coordinates, source hashes, existing manifest entries,
+and individual GLBs are retained. There is no DB write or automatic anatomical
+association, and the process never silently substitutes a related identity.
+
+A successful request stages a complete, verified combined model in the ignored
+`anatomy/generated.pending/` directory. Multiple successful requests can accumulate
+before activation. Stop the app (Ctrl+C), then run `./launch.sh` again; the launcher
+verifies and activates the staged files before the database and viewer load. The
+previous verified model remains in `anatomy/generated.previous/`. Startup
+updates geometry fields on the same anatomy IDs without overwriting their authored
+names, kinds or laterality, notes, associations, proposal history, resources or
+executions. Do not run multiple launchers simultaneously. The active model is not
+modified during acquisition; if download or verification fails, the existing model
+remains usable. Re-running acquisition for included anatomy is idempotent.
+
+`FMA13373` (right pectoralis major) has no exact catalog or element record in the
+official 4.0 IS-A metadata. The command returns `unavailable` (exit 3) and reports
+name-match candidates, not verified ontology links. The source does have three
+separate exact FMA parts: `FMA34690` clavicular, `FMA45874` abdominal, and
+`FMA79979` sternocostal. Register these independently if desired; they must not be
+relabelled as the whole muscle. The whole muscle remains geometry-free.
+`FMA34680` (clavicular part of right deltoid) maps uniquely to `FJ1468`.
+The geometry verifier checks each exported ID, source element, identity transform,
+and metre-scale bounds. Test the API with a temporary DB, never your personal DB.
 
 Outputs (gitignored):
 - `anatomy/generated/right_upper_limb.glb`: independently named nodes in one scene.
@@ -181,6 +219,6 @@ Downloaded the Blender template; full opening exceeded environment memory, but b
 
 ## Next pass
 
-Move the curated import list into a configurable registry before general anatomy expansion. Groups for whole biceps/triceps are local identifiers, not claimed FMA concepts. Add connected mobile execution and coverage views only after the workout workflow has been used and evaluated.
+The curated initial import remains the default; additional registered FMA identities can now be acquired with the additive geometry command above. Groups for whole biceps/triceps are local identifiers, not claimed FMA concepts. Add connected mobile execution and coverage views only after the workout workflow has been used and evaluated.
 
 The dataset is a generic adult male model, not a scan of the user; mesh dimensions do not measure personal strength, muscle forces or injury risk. Workouts and biomechanical estimates are distinct records.

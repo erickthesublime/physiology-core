@@ -6,6 +6,7 @@ import mimetypes
 from pathlib import Path
 import json
 import sys
+import subprocess
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError, URLError
 
@@ -25,12 +26,25 @@ m=sub.add_parser("register-movement");m.add_argument("name");m.add_argument("--d
 a=sub.add_parser("register-anatomy");a.add_argument("name");a.add_argument("--fma");a.add_argument("--kind",default="muscle");a.add_argument("--laterality",default="unspecified")
 p=sub.add_parser("propose");p.add_argument("movement_id");p.add_argument("anatomy_id");p.add_argument("--action",choices=["associate","remove"],default="associate");p.add_argument("--role",default="");p.add_argument("--phase",default="");p.add_argument("--explanation",default="");p.add_argument("--source",action="append",default=[]);p.add_argument("--resource-id",action="append",default=[]);p.add_argument("--author",required=True)
 r=sub.add_parser("review");r.add_argument("proposal_id");r.add_argument("decision",choices=["accept","reject"]);r.add_argument("--reviewer",required=True);r.add_argument("--note",default="")
+g=sub.add_parser("acquire-geometry");g.add_argument("anatomy_id")
 args=parser.parse_args()
 from urllib.parse import urlsplit,quote
 url=urlsplit(args.url)
 if url.scheme!="http" or url.hostname not in ("localhost","127.0.0.1") or url.username or url.password or url.path not in ("","/") or url.query or url.fragment:parser.error("Use the local http://127.0.0.1 or localhost application URL")
 command=args.command;body=None
-if command in ("movements","anatomy","resources","prescriptions","programs","workouts"): endpoint="/"+command
+if command=="acquire-geometry":
+    from anatomy.geometry import stage
+    try:
+        with urlopen(args.url.rstrip("/")+"/api/anatomy", timeout=15) as f:
+            record=next((r for r in json.load(f) if r["id"]==args.anatomy_id), None)
+        if record is None:
+            raise ValueError("Register this exact anatomy through the API first")
+        result=stage(record)
+        print(json.dumps(result,indent=2,ensure_ascii=False))
+        sys.exit(3 if result["status"] in ("unavailable","ambiguous") else 0)
+    except (ValueError, RuntimeError, OSError, HTTPError, URLError, subprocess.CalledProcessError) as e:
+        print(f"Geometry acquisition failed: {e}",file=sys.stderr);sys.exit(1)
+elif command in ("movements","anatomy","resources","prescriptions","programs","workouts"): endpoint="/"+command
 elif command=="context":endpoint="/delegations/"+args.scope+"/"+quote(args.id,safe="")
 elif command=="register-resource":
     endpoint="/resources";body={"title":args.title,"kind":args.kind,"url":args.source_url,"citation":args.citation,"notes":args.notes}

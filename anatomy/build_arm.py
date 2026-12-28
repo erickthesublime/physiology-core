@@ -5,7 +5,7 @@ from mathutils import Matrix, Vector
 args = sys.argv[sys.argv.index("--")+1:]
 RAW, OUT = map(pathlib.Path, args[:2])
 OUT.mkdir(parents=True, exist_ok=True)
-PARTS = {
+DEFAULT_PARTS = {
     "FMA13395": ("right scapula", "bone", None),
     "FMA23130": ("right humerus", "bone", None),
     "FMA23464": ("right radius", "bone", None),
@@ -18,6 +18,10 @@ PARTS = {
     "FMA37668": ("right brachialis", "muscle", None),
     "FMA38486": ("right brachioradialis", "muscle", None),
 }
+PARTS = ([{"id": fid, "name": label, "kind": kind, "laterality": "right", "group_id": group}
+          for fid, (label, kind, group) in DEFAULT_PARTS.items()]
+         if len(args) < 4 else json.loads(pathlib.Path(args[3]).read_text()))
+assert PARTS and len({p["id"] for p in PARTS}) == len(PARTS)
 ARCHIVE = pathlib.Path(args[2]) if len(args)>2 else RAW / "isa_BP3D_4.0_obj_99.zip"
 MAPPING = RAW / "isa_element_parts.txt"
 CATALOG = RAW / "isa_parts_list_e.txt"
@@ -44,7 +48,9 @@ archive_count = 0
 with zipfile.ZipFile(ARCHIVE) as z, tempfile.TemporaryDirectory() as td:
     members = {pathlib.PurePosixPath(n).name: n for n in z.namelist() if n.lower().endswith(".obj")}
     archive_count = len(members)
-    for fid,(label,kind,group) in PARTS.items():
+    for spec in PARTS:
+        fid, label, kind, group, laterality = (spec[k] for k in ("id","name","kind","group_id","laterality"))
+        assert kind in materials
         matches = [r for r in mapping if r["concept id"] == fid]
         assert len(matches)==1 and matches[0]["name"] == label, (fid,matches)
         assert catalog[fid]["en"] == label
@@ -68,8 +74,11 @@ with zipfile.ZipFile(ARCHIVE) as z, tempfile.TemporaryDirectory() as td:
         raw_vertices = [tuple(map(float,line.split()[1:4])) for line in source.decode("utf-8").splitlines() if line.startswith("v ")]
         expected = [[min(v[i] for v in raw_vertices)*.001 for i in range(3)], [max(v[i] for v in raw_vertices)*.001 for i in range(3)]]
         assert all(math.isclose(x,y,abs_tol=1e-5) for x,y in zip(sum(b,[]),sum(expected,[]))), (fid,b,expected)
-        assert b[1][0]<0, ("Right-side source is expected to have negative X",fid,b)
-        part={"id":fid,"name":label,"laterality":"right","kind":kind,"group_id":group,
+        if laterality == "right":
+            assert b[1][0]<0, ("Right-side source is expected to have negative X",fid,b)
+        elif laterality == "left":
+            assert b[0][0]>0, ("Left-side source is expected to have positive X",fid,b)
+        part={"id":fid,"name":label,"laterality":laterality,"kind":kind,"group_id":group,
               "representation_id":catalog[fid]["representation id"],"element_id":mesh_id,
               "source_sha256":hashlib.sha256(source).hexdigest(),"vertices":len(obj.data.vertices),
               "faces":len(obj.data.polygons),"bounds_blender_m":b,"asset":f"parts/{fid}.glb"}
@@ -83,7 +92,7 @@ manifest={"dataset":"BodyParts3D 4.0, IS-A, 99% polygon reduction",
  "source_url":"https://dbarchive.biosciencedbc.jp/en/bodyparts3d/download.html",
  "license_url":"https://dbarchive.biosciencedbc.jp/en/bodyparts3d/lic.html",
  "attribution":"BodyParts3D, © The Database Center for Life Science licensed under CC Attribution 4.0 International",
- "changes":"Selected 11 meshes, converted mm/Z-up to m/Y-up, added display materials and identifying metadata.",
+ "changes":f"Selected {len(parts)} meshes, converted mm/Z-up to m/Y-up, added display materials and identifying metadata.",
  "inputs":{p.name:sha(p) for p in (ARCHIVE,MAPPING,CATALOG)},
  "archive_obj_count":archive_count, "archive_scope":"full" if archive_count==2234 else "sample/subset",
  "frame":{"source_assumption":"mm, Z-up","gltf_transform":"(x,y,z) -> (0.001*x,0.001*z,-0.001*y)","individual_centering":False},

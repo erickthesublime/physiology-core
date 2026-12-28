@@ -7,7 +7,9 @@ def read_glb(path):
     return json.loads(b[20:20+n])
 def check(path,parts):
     doc=read_glb(path)
-    nodes={x.get('extras',{}).get('anatomy_id'):x for x in doc['nodes'] if 'mesh' in x}
+    mesh_nodes=[x for x in doc['nodes'] if 'mesh' in x]
+    nodes={x.get('extras',{}).get('anatomy_id'):x for x in mesh_nodes}
+    assert len(nodes)==len(mesh_nodes), ('Duplicate anatomy mesh',path)
     assert set(nodes)=={p['id'] for p in parts},(path,nodes.keys())
     for p in parts:
         node=nodes[p['id']]

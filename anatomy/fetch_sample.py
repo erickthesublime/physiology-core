@@ -4,6 +4,10 @@ Uses curl and stdlib only; validates HTTP Content-Range and original ZIP member 
 import concurrent.futures, pathlib, re, subprocess, sys, tempfile, zipfile
 URL = "https://dbarchive.biosciencedbc.jp/data/bodyparts3d/LATEST/isa_BP3D_4.0_obj_99.zip"
 IDS = set("FJ3384 FJ3368 FJ3349 FJ3391 FJ1512 FJ1478 FJ1480 FJ1477 FJ1479 FJ1486 FJ1487".split())
+if len(sys.argv) > 2:
+    IDS = set(sys.argv[2:])
+    if not all(re.fullmatch(r"FJ[0-9]+", x) for x in IDS):
+        raise SystemExit("Invalid BodyParts3D element ID")
 destination = pathlib.Path(sys.argv[1])
 destination.parent.mkdir(parents=True, exist_ok=True)
 def get_range(spec, path):
