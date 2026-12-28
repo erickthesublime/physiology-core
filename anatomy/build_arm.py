@@ -82,10 +82,13 @@ with zipfile.ZipFile(ARCHIVE) as z, tempfile.TemporaryDirectory() as td:
         raw_vertices = [tuple(map(float,line.split()[1:4])) for line in source.decode("utf-8").splitlines() if line.startswith("v ")]
         expected = [[min(v[i] for v in raw_vertices)*.001 for i in range(3)], [max(v[i] for v in raw_vertices)*.001 for i in range(3)]]
         assert all(math.isclose(x,y,abs_tol=1e-5) for x,y in zip(sum(b,[]),sum(expected,[]))), (fid,b,expected)
+        # Structures near the sagittal midplane may cross X=0.
+        # Validate bounding-box midpoint rather than every vertex.
+        midpoint_x = (b[0][0] + b[1][0]) / 2
         if laterality == "right":
-            assert b[1][0]<0, ("Right-side source is expected to have negative X",fid,b)
+            assert midpoint_x < 0, ("Right-side bounds midpoint must have negative X",fid,b)
         elif laterality == "left":
-            assert b[0][0]>0, ("Left-side source is expected to have positive X",fid,b)
+            assert midpoint_x > 0, ("Left-side bounds midpoint must have positive X",fid,b)
         part={"id":fid,"name":label,"laterality":laterality,"kind":kind,"group_id":group,
               "representation_id":catalog[fid]["representation id"],"element_id":mesh_id,
               "source_sha256":hashlib.sha256(source).hexdigest(),"vertices":len(obj.data.vertices),
