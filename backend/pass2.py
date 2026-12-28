@@ -7,7 +7,8 @@ import re
 import sqlite3
 import uuid
 from fastapi import HTTPException
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
+from .pass4 import canonical_sets
 
 def now(): return datetime.now(timezone.utc).isoformat()
 def uid(): return str(uuid.uuid4())
@@ -148,12 +149,23 @@ class ReviewIn(BaseModel):
     note: Annotated[str,Field(max_length=4000)]=""
 
 class Magnitude(BaseModel):
-    resistance: Annotated[float,Field(ge=0,le=100000,allow_inf_nan=False)]
+    resistance: Annotated[float,Field(ge=0,le=100000,allow_inf_nan=False)] | None
     unit: Literal["lb","kg"]
     repetitions: Annotated[int,Field(gt=0,le=100000,strict=True)]
 class PlannedSetIn(Magnitude):
     id: str|None=None
     movement_id: str
+    repetitions_max: Annotated[int,Field(gt=0,le=100000,strict=True)] | None = None
+    superset_group: Annotated[str,Field(min_length=1,max_length=100)] | None = None
+    @model_validator(mode="after")
+    def validate_range(self):
+        if self.repetitions_max is not None:
+            if self.repetitions_max<self.repetitions:raise ValueError("Repetition range maximum must be at least the minimum")
+            if self.repetitions_max==self.repetitions:self.repetitions_max=None
+        if self.superset_group is not None:
+            self.superset_group=self.superset_group.strip()
+            if not self.superset_group:raise ValueError("Superset group cannot be blank")
+        return self
 class WorkoutIn(BaseModel):
     name: Annotated[str,Field(min_length=1,max_length=160)]
     scheduled_at: datetime
@@ -192,12 +204,13 @@ def replace_sets(c,wid,sets):
     existing={p["id"]:p for p in rows(c,"SELECT * FROM planned_sets WHERE workout_id=?",(wid,))}
     ids=[p.id for p in sets if p.id]
     if len(set(ids))!=len(ids) or not set(ids)<=set(existing):raise HTTPException(422,"Invalid or duplicate planned set identity")
+    canonical=canonical_sets([p.model_dump() for p in sets])
     # No executions exist on planned workouts; keeping existing IDs preserves planned identity across reordering.
     c.execute("DELETE FROM planned_sets WHERE workout_id=?",(wid,))
     for pos,p in enumerate(sets):
         m=need(c,"movements",p.movement_id)
-        c.execute("INSERT INTO planned_sets(id,workout_id,movement_id,movement_name,position,resistance,unit,repetitions) VALUES (?,?,?,?,?,?,?,?)",
-                  (p.id or uid(),wid,m["id"],m["name"],pos,p.resistance,p.unit,p.repetitions))
+        c.execute("INSERT INTO planned_sets(id,workout_id,movement_id,movement_name,position,resistance,unit,repetitions,repetitions_max,superset_group) VALUES (?,?,?,?,?,?,?,?,?,?)",
+                  (p.id or uid(),wid,m["id"],m["name"],pos,p.resistance,p.unit,p.repetitions,p.repetitions_max,canonical[pos][-1]))
 
 def register(app,path,database):
     from . import pass3

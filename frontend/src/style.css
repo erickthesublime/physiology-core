@@ -17,3 +17,12 @@
 .association-inspect{display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;text-align:left;white-space:normal;padding:7px 9px;min-width:0}
 .association-inspect strong{overflow-wrap:anywhere}.association-inspect span{color:var(--muted);font-size:11px;white-space:nowrap}
 .association-inspect[aria-pressed=true]{border-color:#a9824b;background:#34403e}
+
+/* Fidelity fields occupy two compact rows instead of squeezing numeric inputs. */
+.plan-set{grid-template-columns:32px minmax(140px,2fr) minmax(85px,1fr) 65px minmax(75px,1fr) minmax(75px,1fr)}
+.plan-set .set-actions{grid-column:3/-1;justify-content:flex-end}
+@media(max-width:1000px){.plan-set{grid-template-columns:30px repeat(3,minmax(70px,1fr))}.plan-set .set-actions{grid-column:2/-1}}
+@media(max-width:760px){.plan-set{grid-template-columns:28px repeat(2,minmax(80px,1fr))}.plan-set .set-actions{grid-column:1/-1}}
+
+.plan-set .superset-field{grid-column:2/3}
+@media(max-width:1000px){.plan-set .superset-field{grid-column:2/-1}}

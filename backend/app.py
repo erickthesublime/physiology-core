@@ -7,7 +7,7 @@ import json
 import os
 import sqlite3
 import uuid
-from . import pass2, pass3
+from . import pass2, pass3, pass4
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -83,28 +83,32 @@ def init_db(path, asset_dir):
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     with database(path) as conn:
         version = conn.execute("PRAGMA user_version").fetchone()[0]
-        if version not in (0, 1, 2, 3):
+        if version not in (0, 1, 2, 3, 4):
             raise RuntimeError(f"Unsupported database version {version}")
-        if version in (1, 2):
+        if version in (1, 2, 3):
             # SQLite backup captures any WAL pages; do not copy a live database file.
-            backup = path.with_name(path.name + (".pre-pass2-" if version == 1 else ".pre-pass3-") + uuid.uuid4().hex[:12] + ".bak")
+            backup = path.with_name(path.name + ({1:".pre-pass2-",2:".pre-pass3-",3:".pre-pass4-"}[version]) + uuid.uuid4().hex[:12] + ".bak")
             fd = os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             os.close(fd)
             dest = sqlite3.connect(backup)
             try: conn.backup(dest)
             finally: dest.close()
         conn.executescript(SCHEMA)
+        if version<4:conn.execute("PRAGMA foreign_keys=OFF")
         conn.execute("BEGIN IMMEDIATE")
         # Recheck under write lock in case another launcher migrated concurrently.
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         if version < 2: pass2.migrate(conn, version)
-        pass3.migrate(conn, max(version, 2))
+        if version<3: pass3.migrate(conn, max(version, 2))
+        pass4.migrate(conn)
         conn.execute("UPDATE anatomy SET has_geometry=0")
         for p in parts:
             conn.execute("""INSERT INTO anatomy(id,name,kind,laterality,element_id,representation_id,group_id,has_geometry) VALUES (?,?,?,?,?,?,?,1)
                 ON CONFLICT(id) DO UPDATE SET element_id=excluded.element_id,
                 representation_id=excluded.representation_id, group_id=COALESCE(anatomy.group_id,excluded.group_id), has_geometry=1""",
                 (p["id"],p["name"],p["kind"],p["laterality"],p["element_id"],p["representation_id"],p.get("group_id")))
+        if conn.execute("PRAGMA foreign_key_check").fetchone():
+            raise RuntimeError("Database foreign key integrity check failed; migration rolled back")
 
     path.chmod(0o600)
     return manifest
@@ -137,7 +141,7 @@ class ExecutionIn(BaseModel):
     movement_id: str
     workout_id: str | None = None
     planned_set_id: str | None = None
-    resistance: Annotated[float, Field(ge=0,le=100000,allow_inf_nan=False)]
+    resistance: Annotated[float, Field(ge=0,le=100000,allow_inf_nan=False)] | None
     unit: Literal["lb","kg"]
     repetitions: Annotated[int, Field(gt=0,le=100000,strict=True)]
     performed_at: datetime

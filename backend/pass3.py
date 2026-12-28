@@ -10,6 +10,7 @@ from urllib.parse import urlsplit, urlunsplit
 from fastapi import HTTPException
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
+from .pass4 import canonical_sets
 from .pass2 import now, uid, rows, one, need, PlannedSetIn, WorkoutIn, replace_sets, workout_rows, association_list
 
 SCHEMA = """
@@ -74,14 +75,15 @@ def clean_sets(sets):
     return [[s['movement_id'], float(s['resistance']) or 0.0, s['unit'], int(s['repetitions'])] for s in sets]
 
 def resolve(c,name,sets,source=None):
-    content=clean_sets(sets)
+    legacy=c.execute("PRAGMA user_version").fetchone()[0]<4
+    content=clean_sets(sets) if legacy else canonical_sets(sets)
     key=json.dumps(content,ensure_ascii=False,separators=(',',':'))
     if source: need(c,"prescriptions",source)
     existing=one(c,"SELECT id FROM prescriptions WHERE content_key=?",(key,))
     pid=existing["id"] if existing else uid()
     if not existing:
         c.execute("INSERT INTO prescriptions VALUES (?,?,?,?)",(pid,name,key,now()))
-        c.executemany("INSERT INTO prescription_sets VALUES (?,?,?,?,?,?)",[(pid,i,*s) for i,s in enumerate(content)])
+        c.executemany("INSERT INTO prescription_sets VALUES (?,?,?,?,?,?)" if legacy else "INSERT INTO prescription_sets(prescription_id,position,movement_id,resistance,unit,repetitions,repetitions_max,superset_group) VALUES (?,?,?,?,?,?,?,?)",[(pid,i,*s) for i,s in enumerate(content)])
     if source and source!=pid:
         c.execute("INSERT INTO prescription_derivations VALUES (?,?,?,?,?)",(uid(),source,pid,now(),int(bool(existing))))
     return pid

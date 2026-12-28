@@ -16,6 +16,13 @@ sub=parser.add_subparsers(dest="command",required=True)
 sub.add_parser("movements")
 sub.add_parser("anatomy")
 for command in ("resources","prescriptions","programs","workouts"):sub.add_parser(command)
+for command in ("save-prescription","save-workout","record-execution"):
+    op=sub.add_parser(command,help="Submit a JSON payload through the local API")
+    op.add_argument("--file",required=True,help="JSON file or - for stdin")
+    if command=="save-workout":op.add_argument("--id",help="Update this planned workout; include its revision")
+sch=sub.add_parser("schedule-prescription");sch.add_argument("prescription_id");sch.add_argument("scheduled_at");sch.add_argument("--program-day-id")
+state=sub.add_parser("workout-state");state.add_argument("workout_id");state.add_argument("action",choices=["start","finish"])
+skip=sub.add_parser("skip-set");skip.add_argument("workout_id");skip.add_argument("set_id");skip.add_argument("--note",default="")
 ctx=sub.add_parser("context");ctx.add_argument("scope",choices=["resource","movement","workout","program","anatomy"]);ctx.add_argument("id")
 rs=sub.add_parser("register-resource");rs.add_argument("title");rs.add_argument("--kind",choices=["web","video","book","article","other"],default="web");rs.add_argument("--source-url");rs.add_argument("--citation",default="");rs.add_argument("--notes",default="")
 lk=sub.add_parser("link-resource");lk.add_argument("movement_id");lk.add_argument("resource_id");lk.add_argument("--note",default="")
@@ -31,7 +38,7 @@ args=parser.parse_args()
 from urllib.parse import urlsplit,quote
 url=urlsplit(args.url)
 if url.scheme!="http" or url.hostname not in ("localhost","127.0.0.1") or url.username or url.password or url.path not in ("","/") or url.query or url.fragment:parser.error("Use the local http://127.0.0.1 or localhost application URL")
-command=args.command;body=None
+command=args.command;body=None;method=None
 if command=="acquire-geometry":
     from anatomy.geometry import stage, ROOT
     try:
@@ -45,6 +52,20 @@ if command=="acquire-geometry":
     except (ValueError, RuntimeError, OSError, HTTPError, URLError, subprocess.CalledProcessError) as e:
         print(f"Geometry acquisition failed: {e}",file=sys.stderr);sys.exit(1)
 elif command in ("movements","anatomy","resources","prescriptions","programs","workouts"): endpoint="/"+command
+elif command in ("save-prescription","save-workout","record-execution"):
+    try:
+        body=json.load(sys.stdin) if args.file=="-" else json.loads(Path(args.file).read_text())
+        if not isinstance(body,dict):raise ValueError("Expected a JSON object")
+    except (OSError,ValueError) as e:parser.error(str(e))
+    endpoint={"save-prescription":"/prescriptions","save-workout":"/workouts","record-execution":"/executions"}[command]
+    if command=="save-workout" and args.id: endpoint+="/"+quote(args.id,safe="");method="PUT"
+elif command=="schedule-prescription":
+    endpoint="/prescriptions/"+quote(args.prescription_id,safe="")+"/schedule"
+    body={"scheduled_at":args.scheduled_at,"program_day_id":args.program_day_id}
+elif command=="workout-state":
+    endpoint="/workouts/"+quote(args.workout_id,safe="")+"/state";body={"action":args.action}
+elif command=="skip-set":
+    endpoint="/workouts/"+quote(args.workout_id,safe="")+"/sets/"+quote(args.set_id,safe="")+"/skip";body={"note":args.note}
 elif command=="context":endpoint="/delegations/"+args.scope+"/"+quote(args.id,safe="")
 elif command=="register-resource":
     endpoint="/resources";body={"title":args.title,"kind":args.kind,"url":args.source_url,"citation":args.citation,"notes":args.notes}
@@ -68,7 +89,7 @@ elif command=="propose":
 else:
     endpoint="/associations/proposals/"+quote(args.proposal_id,safe="")+"/review";body={"decision":args.decision,"reviewer":args.reviewer,"note":args.note}
 try:
-    req=Request(args.url.rstrip("/")+"/api"+endpoint,data=json.dumps(body).encode() if body is not None else None,headers={"Content-Type":"application/json"} if body is not None else {})
+    req=Request(args.url.rstrip("/")+"/api"+endpoint,data=json.dumps(body).encode() if body is not None else None,headers={"Content-Type":"application/json"} if body is not None else {},method=method)
     with urlopen(req,timeout=15) as f:print(json.dumps(json.load(f),indent=2,ensure_ascii=False))
 except HTTPError as e:
     print(f"HTTP {e.code}: {e.read().decode()}",file=sys.stderr);sys.exit(1)

@@ -29,7 +29,7 @@ No loading magnitude is attributed to any individual muscle. An association reco
 1. In Movements, use **Add starter movement names** if desired. This opt-in, idempotent action registers 16 common names only; it does not invent evidence or prescribe a routine. Search by name or description. A movement may have zero anatomical associations; register and record it immediately.
 2. Use **Knowledge** on a movement to inspect its stable ID, effective links, proposals, authors, evidence, and revision history. Propose an association/revision with a role, phase, explanation and one or more real source citations. Accept or reject each proposal. Review status means the local reviewer accepted it, not that the software independently verified the science. Click an association’s anatomical name to inspect the exact ID in the model and registry while keeping your review open. Selecting from the registry or model also leaves the active workspace and proposal controls in place. The inspected structure displays its full name, stable ID, laterality, and geometry availability. Related model parts are listed only when explicitly grouped in the imported registry; each is a separate inspection, not a substitute for the proposed identity. A geometry-free record does not highlight any mesh. Use the Anatomy tab explicitly to open the detailed anatomical record. Simple movement-editor checkboxes remain available for unverified manual links.
 3. Register missing anatomy in the left registry without importing geometry. Select it by its stable ID or name to view notes and history. Use a confirmed FMA ID when available, otherwise a locally assigned UUID. Geometry-free records have no highlight/visibility controls.
-4. In **Workouts**, create a dated plan, choose library movements and add individual sets, enter planned resistance/repetitions, copy sets, and reorder with arrows. Save before starting. Each planned set keeps its identity across reorder; after starting the original plan is immutable.
+4. In **Workouts**, create a dated plan, choose library movements and add individual sets, enter planned resistance and exact/ranged repetitions, group supersets, copy sets, and reorder with arrows. Save before starting. Each planned set keeps its identity across reorder; after starting the original plan is immutable.
 5. Begin the workout, record actual values against a planned set, skip sets as needed, or add an unplanned set. The actual chronology is timestamp-ordered, with recording order as tie-breaker. Finish after every planned set is recorded or skipped. Unscheduled executions can still be recorded from Movements.
 6. Inspect the plan and its actual chronology from Workouts; inspect movement executions and workouts from Knowledge; select anatomy to see related plans and executions. An execution reached through a later effective association is explicitly labeled **Linked by current knowledge**. Its captured association IDs are never rewritten. A removed association does not remove historical recorded links.
 
@@ -83,7 +83,7 @@ The API tests use temporary databases, not personal records. Optional real-brows
 ## Pass 3 — training cycles, prescriptions, sources and demonstrations
 
 - **Workouts** remains the dated session workspace. Existing workout IDs, planned set IDs, movement IDs, actual executions, skip states, anatomical snapshots and association revisions are unchanged. Creating or editing a planned session resolves its ordered prescription automatically. Started sessions cannot be edited. **Fork / repeat** opens an editable copy, with a new session date, but creates no record until saved.
-- **Programs** shows independent immutable prescriptions and ordered training/rest cycles. A prescription is uniquely identified by its ordered sequence of movement IDs, authored resistance, unit and repetitions (not title, date, set IDs, technique information or actual performance). Numerically equal values such as 20 and 20.0 match; lb and kg remain distinct authored units. The first registered name is retained when content is reused. A changed sequence creates a new prescription or reuses an existing identical one. A changed fork records a derivation event, including a return to earlier content; unchanged drafts do not create a duplicate or a self-edge. The graph is a history of derivation events, not necessarily a tree.
+- **Programs** shows independent immutable prescriptions and ordered training/rest cycles. A prescription is uniquely identified by its ordered sequence of movement IDs, authored resistance (including unspecified), unit, repetition bounds and ordered superset membership (not title, date, set IDs, technique information or actual performance). Numerically equal values such as 20 and 20.0 match; lb and kg remain distinct authored units. The first registered name is retained when content is reused. A changed sequence creates a new prescription or reuses an existing identical one. A changed fork records a derivation event, including a return to earlier content; unchanged drafts do not create a duplicate or a self-edge. The graph is a history of derivation events, not necessarily a tree.
 - Select a prescription to see its sets, derivations, and chronological sessions. Use **Fork draft** to prepare changes without scheduling a session, or **Schedule session** to repeat it. Program days refer to prescriptions (or rest); edit the cycle to adopt a newly forked prescription. Scheduling explicitly selects a date/time and program day; cycles repeat by choosing the next slot, not by an automatic calendar scheduler. Changing a cycle does not reschedule existing sessions. A scheduled session retains its original prescription, slot ID, day label and position. Editing a planned session may change its prescription without changing the program.
 - **Resources** registers a website, video, article, book or other source once and links it to multiple movements. Exact URLs (or exact title/citation for non-URL sources) reuse the first record. Resource notes document discovery; they do not automatically count as anatomical evidence.
 - **Movements → Knowledge** has research resources, demonstrations and technique notes. Select a resource, link it, and add a demonstration. Use kind **link** for YouTube or other webpage references; start/end are seconds. The link opens YouTube at the start timestamp (the end is retained as metadata, not enforced on external sites). Direct video URLs and local videos use browser media controls and temporal fragments; GIF/image references display on demand. Use **Make preferred** to choose a demonstration for the recording form. Only upload media you own or are authorized to store; the application does not fetch or download videos. Local files are limited to 50 MiB, MP4/WebM/GIF/PNG/JPEG/WebP, with basic format validation. Playback depends on browser codecs/server support. External media is loaded only when requested. No personal recordings or camera capture yet.
@@ -129,6 +129,93 @@ The examples use placeholders, not evidence. Cite actual checked material and le
 | POST /api/movements/{id}/associations | Existing proposal fields plus optional resource_ids |
 
 API schema remains available at /docs. No cloud service, mobile connectivity, camera, physiological metrics, or nutrition is included.
+
+## Prescription fidelity (schema 4)
+
+In both **Programs → Prescriptions** and **Workouts → Edit plan**, leave resistance blank
+for an undetermined working weight, or enter `0` for an explicit zero. Enter the
+minimum reps and optionally the maximum; a blank maximum (or one equal to the minimum)
+means an exact count. For example, 8 and 10 means 8–10, not 8 or 9. Give adjacent sets the
+same superset label (at least two); use a different label for each round. Each set
+retains its own planned position and session ID, and each is recorded or skipped
+independently. Reorder whole rounds or their members by moving individual rows;
+non-contiguous or single-member groups are rejected. Actual execution order is
+recorded by performed time, independently of prescribed order.
+
+An unchanged fork reuses its immutable prescription, including when equivalent
+superset labels are renamed. Changing range bounds, unknown versus zero weight,
+units, membership or set order creates/reuses a different prescription. Scheduling,
+program cycles and workout edits retain the authored fields. When recording actuals,
+a range leaves the actual rep count blank until entered; an unspecified resistance
+leaves the weight blank. Actual reps must be one positive integer. An actual blank
+weight records unknown, never zero. The deviation indicator tests reps against the
+inclusive planned range and compares known weights/units only when both are known.
+A missing actual weight against a known plan is separately labeled.
+
+### Agent API and CLI
+
+The existing JSON endpoints accept the following set fields (movement IDs must
+already exist). `repetitions` remains the exact count or range minimum for backwards
+compatibility; `repetitions_max` is null/omitted for exact counts.
+`resistance` is a required number or explicit JSON null. `superset_group` is a
+string label or null/omitted; persisted labels are normalized in execution order.
+Use different labels for separate rounds.
+
+```json
+{
+  "name": "Example push",
+  "sets": [
+    {"movement_id":"EXISTING_ID_A","resistance":null,"unit":"lb","repetitions":8,"repetitions_max":10,"superset_group":"A"},
+    {"movement_id":"EXISTING_ID_B","resistance":0,"unit":"lb","repetitions":12,"superset_group":"A"}
+  ]
+}
+```
+
+Save that JSON with real movement IDs to a local file, then from the repository:
+
+```sh
+python agent.py movements
+python agent.py save-prescription --file plan.json
+python agent.py schedule-prescription PRESCRIPTION_ID 2026-12-28T15:00:00-06:00
+python agent.py workout-state WORKOUT_ID start
+python agent.py record-execution --file actual.json
+python agent.py skip-set WORKOUT_ID SET_ID --note "Skipped"
+python agent.py workout-state WORKOUT_ID finish
+```
+
+For a fork, include `source_id` in the prescription JSON. To create a dated workout
+directly, use `save-workout --file plan.json` with the required `scheduled_at`;
+to edit a planned workout pass `--id WORKOUT_ID` with its current revision and
+existing set IDs. All JSON commands also accept `--file -` for stdin. An execution
+payload includes `movement_id`, optional `workout_id` and `planned_set_id`,
+`resistance` (number or null), `unit`, exact integer `repetitions`,
+`performed_at` (timezone required), and optional `notes`. See /docs for validation.
+
+### Migration and tests
+
+Startup migrates existing schema 1–3 databases transactionally. For schema 3 it
+creates a permission-restricted SQLite backup next to the database named
+`*.pre-pass4-*.bak`; older versions retain their existing pre-pass2/pre-pass3 backup
+conventions. Existing exact counts, numeric zero, execution IDs, planned-set IDs,
+prescription IDs and derivations, anatomy and research records remain unchanged.
+Old prescription equivalence keys are rebuilt from the existing authored values,
+and foreign-key integrity is checked before committing. Stop the app before pulling
+and restarting the Arch launcher. The backup remains local and gitignored.
+
+Run tests against generated anatomy and a temporary database, never the personal DB:
+
+```sh
+python -m unittest discover -s tests -p 'test*.py'
+(cd frontend && npm run build)
+# Terminal 1: start an isolated server (requires installed backend dependencies).
+test_dir=$(mktemp -d)
+PHYSIOLOGY_DB="$test_dir/test.sqlite3" python -m uvicorn backend.app:app --host 127.0.0.1 --port 18765
+# Terminal 2: run against that fresh test database, not the normal launcher.
+PHYSIOLOGY_TEST_URL=http://127.0.0.1:18765 CHROMIUM=/usr/bin/chromium python tests/prescription_browser.py
+```
+
+Scientific confidence, evidence classification and anatomical part–whole knowledge
+are intentionally outside this pass.
 
 ## Asset acquisition on Arch Linux
 
